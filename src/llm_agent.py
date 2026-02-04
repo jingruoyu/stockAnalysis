@@ -1,7 +1,7 @@
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.prompts import PromptTemplate
 from langchain.chains import LLMChain
-from src.config import OPENAI_API_KEY, OPENAI_BASE_URL, MODEL_NAME
+from config import OPENAI_API_KEY, MODEL_NAME
 
 # NOTE: This module is retained for reference, but MCP/server paths no longer instantiate LLMs.
 # Callers should build LLMs explicitly and inject them; we avoid default construction when unavailable.

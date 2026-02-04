@@ -1,23 +1,75 @@
 # Stock Analysis Agent
 
-## 功能
+## 简介
 
-你是一个股票分析agent，可以在每天盘后获取指定股票/板块的每天股价和新闻，之后运用LLM进行分析，得出相关相关股票或板块在下一阶段的走势，期望得出接下来三天的趋势
+该项目提供股票数据抓取与新闻聚合能力，供外部 LLM 进行后续分析。支持 MCP 工具化接入和 OpenCode Skill 发现。
 
 ## 数据源
 
-* A股: AkShare
-* 美股/港股：yfinance
+- A 股：AkShare
+- 美股/港股：yfinance
 
-## 其他工具
+## 目录结构
 
-可以使用Langchain搭建一个分析的框架
-1. 股价和新闻数据抓取
-2. 为节省token，先根据新闻的title/summary分析其影响力，打分0-10
-3. 5分以上的新闻，再获取全文，由LLM进行分析，得出可能会被影响的股票和板块，以及为涨跌影响打分。-1到1，下跌为负，上涨为正
-4. 获取相关股价，结合之前的涨跌分析数据和文章影响力，交由LLM分析每只股票下一阶段的走势
-5. 所有股价走势汇总成csv表格
+- MCP 服务入口：mcp_server.py
+- 业务代码：src/
+- 配置：config.py
+- Skill 描述：.opencode/skills/StockAnalysis/SKILL.md
 
-## 注意事项
+## MCP 配置
 
-你需要为每次操作编写相关的prompt，尽可能精细一些
+在 opencode.json 中启用 MCP：
+
+```json
+{
+	"$schema": "https://opencode.ai/config.json",
+	"mcp": {
+		"stock-analysis": {
+			"enabled": true,
+			"command": ["python", "-u", "./mcp_server.py"],
+			"type": "local"
+		}
+	},
+	"permission": {
+		"mcp": {
+			"stock-analysis": "allow"
+		}
+	}
+}
+```
+
+启动前设置环境变量：
+
+- Windows PowerShell：
+	```powershell
+	setx OPENCODE_PROJECT_ROOT "D:\path\to\repo"
+	```
+
+## Skill 配置
+
+Skill 文件路径：
+
+- .opencode/skills/StockAnalysis/SKILL.md
+
+确保 SKILL.md 的 frontmatter 合规（name/description/compatibility 等）。在 opencode.json 中允许 skill：
+
+```json
+{
+	"permission": {
+		"skill": {
+			"stock-analysis": "allow"
+		}
+	}
+}
+```
+
+## 运行说明
+
+- MCP 启动：
+	```powershell
+	python mcp_server.py
+	```
+- 直接生成数据包（CSV）：
+	```powershell
+	python main.py --date 2026-02-04 --fulltext
+	```

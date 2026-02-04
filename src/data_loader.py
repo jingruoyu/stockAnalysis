@@ -76,7 +76,7 @@ def get_latest_news(symbol, market="US", target_date=None, days_lookback=3):
                     if is_in_range(pub_time):
                         news_list.append({
                             "title": row.get("新闻标题", ""),
-                            "summary": row.get("新闻内容", "")[:200],
+                            "summary": (row.get("新闻内容") or "")[:200],
                             "publish_time": pub_time,
                             "url": row.get("新闻链接", "")
                         })
@@ -90,14 +90,38 @@ def get_latest_news(symbol, market="US", target_date=None, days_lookback=3):
             ticker = yf.Ticker(symbol)
             news = ticker.news
             for item in news:
-                pub_ts = item.get('providerPublishTime', 0)
-                pub_time_str = datetime.fromtimestamp(pub_ts).strftime('%Y-%m-%d %H:%M:%S')
+                # Handle new yfinance news structure
+                content = item.get('content', {})
+                if not content:
+                    continue
+                    
+                pub_date_str = content.get('pubDate', '')
+                if pub_date_str:
+                    # Convert ISO format to datetime
+                    try:
+                        pub_dt = datetime.fromisoformat(pub_date_str.replace('Z', '+00:00'))
+                        pub_time_str = pub_dt.strftime('%Y-%m-%d %H:%M:%S')
+                    except:
+                        pub_time_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                else:
+                    pub_time_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                
                 if is_in_range(pub_time_str):
+                    # Get URL from clickThroughUrl or canonicalUrl
+                    url = ""
+                    click_through = content.get('clickThroughUrl')
+                    canonical = content.get('canonicalUrl')
+                    
+                    if click_through:
+                        url = click_through.get('url', '')
+                    elif canonical:
+                        url = canonical.get('url', '')
+                    
                     news_list.append({
-                        "title": item.get('title', ""),
-                        "summary": str(item.get('summary', "")) or "",
+                        "title": content.get('title', ''),
+                        "summary": content.get('summary', ''),
                         "publish_time": pub_time_str,
-                        "url": item.get('link', "")
+                        "url": url
                     })
                     if len(news_list) >= 5:
                         break

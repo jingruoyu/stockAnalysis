@@ -3,13 +3,13 @@
   "mcp": {
     "stock-analysis": {
       "enabled": true,
-      "command": ["python", "-u", "d:/jingruoyu/code/stockAnalysisAgent/mcp_server.py"],
+      "command": ["python", "-u", "./mcp_server.py"],
       "type": "local"
     }
   },
   "permission": {
     "skill": {
-      "*": "allow"
+      "stock-analysis": "allow"
     },
     "mcp": {
       "stock-analysis": "allow"

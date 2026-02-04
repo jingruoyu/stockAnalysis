@@ -6,7 +6,7 @@ from src.data_loader import get_a_share_price, get_us_hk_price, get_latest_news
 from src.utils import fetch_url_content
 
 
-def _df_to_records(df: pd.DataFrame) -> List[Dict[str, Any]]:
+def _df_to_records(df: Optional[pd.DataFrame]) -> List[Dict[str, Any]]:
     if df is None or df.empty:
         return []
     return df.to_dict(orient="records")

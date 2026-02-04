@@ -1,7 +1,7 @@
 import argparse
 import time
 import pandas as pd
-from src.config import STOCKS_A_SHARE, STOCKS_US_HK
+from config import STOCKS_A_SHARE, STOCKS_US_HK
 from src.processor import prepare_symbol_context
 
 

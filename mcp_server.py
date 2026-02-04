@@ -1,8 +1,7 @@
 from mcp.server.fastmcp import FastMCP
 from typing import Optional, List, Tuple
 from src.tools import get_price_history, get_news, build_analysis_payload
-from src.steps import SKILL_STEPS
-from src.config import STOCKS_A_SHARE, STOCKS_US_HK
+from config import STOCKS_A_SHARE, STOCKS_US_HK
 
 mcp = FastMCP("stock-analysis-agent")
 
@@ -21,12 +20,6 @@ def _default_targets(symbol: Optional[str], market: Optional[str]) -> List[Tuple
     for s in STOCKS_US_HK:
         targets.append((s, "US/HK"))
     return targets
-
-
-@mcp.tool()
-def describe_skill() -> str:
-    """Return the workflow steps (agent skill description) for callers to orchestrate with their own LLM."""
-    return "\n".join([f"Step {s['step']}: {s['name']} - {s['description']}" for s in SKILL_STEPS])
 
 
 @mcp.tool()
