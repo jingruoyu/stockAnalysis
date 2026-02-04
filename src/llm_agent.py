@@ -34,7 +34,7 @@ def get_news_impact_score(title, summary, llm_instance=None):
     News Title: {title}
     News Summary: {summary}
     
-    Give a score from 0 to 10, where 0 is irrelevant/no impact, and 10 is huge market-moving impact.
+    Give a score from 0 to 1, where 0 is irrelevant/no impact, and 1 is huge market-moving impact.
     Only return the number, nothing else.
     """
     
