@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "stock-analysis": {
+      "enabled": true,
+      "command": ["python", "-u", "d:/jingruoyu/code/stockAnalysisAgent/mcp_server.py"],
+      "type": "local"
+    }
+  },
+  "permission": {
+    "skill": {
+      "*": "allow"
+    },
+    "mcp": {
+      "stock-analysis": "allow"
+    }
+  }
+}
