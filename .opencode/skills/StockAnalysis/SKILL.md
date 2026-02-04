@@ -21,3 +21,22 @@ metadata:
 - You need structured stock context (prices + news) for an external LLM to analyze
 - You want a ready-made workflow description to drive orchestration
 - You prefer data-only MCP tools without requiring LLM keys inside the tool
+
+## Automated Analysis Workflow
+
+This skill is designed for fully automated stock analysis:
+
+1. **Default Stock Lists**: Uses predefined stock lists from config.py:
+   - A-shares: Chinese domestic stocks (AkShare)
+   - US/HK: International tech stocks like Xiaomi, MSFT, Kuaishou, JD, Tencent, Alibaba, etc.
+
+2. **Data Fetching**: Automatically fetches:
+   - 30-day price history (customizable)
+   - Recent 3-day news coverage (customizable)
+   - Market data for all configured stocks
+
+3. **Direct Analysis**: When invoked with no symbol parameter, automatically analyzes all default stocks without requiring user input
+
+4. **No User Prompts**: The workflow is designed to run autonomously - just call the analysis function and receive comprehensive market data
+
+**Usage**: Simply call `fetch_analysis_bundle()` without parameters for automatic multi-stock analysis, or specify parameters for targeted analysis.
