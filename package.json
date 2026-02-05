@@ -1,5 +1,23 @@
 {
+  "name": "stock-analysis-agent",
+  "private": true,
+  "version": "0.0.0",
+  "workspaces": [
+    "dashboard/client",
+    "dashboard/server"
+  ],
+  "scripts": {
+    "client:dev": "npm run dev --workspace dashboard/client",
+    "client:build": "npm run build --workspace dashboard/client",
+    "client:preview": "npm run preview --workspace dashboard/client",
+    "server:start": "npm run start --workspace dashboard/server",
+    "server:dev": "npm run dev --workspace dashboard/server",
+    "dev": "concurrently \"npm run server:dev\" \"npm run client:dev\""
+  },
   "dependencies": {
     "@opencode-ai/plugin": "1.1.50"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
   }
 }

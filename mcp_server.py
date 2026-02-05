@@ -1,10 +1,11 @@
 from mcp.server.fastmcp import FastMCP
 from typing import Optional, List, Tuple, Dict, Any
-from src.tools import get_price_history, get_news, build_analysis_payload
-from src.db import save_analysis_result, create_run, open_db
-from config import STOCKS_A_SHARE, STOCKS_US_HK
+from src.tools import get_price_history, get_news, build_analysis_payload, fetch_batch_analysis
+from src.database.core import save_analysis_result, create_run, open_db, init_db
+from src.config import STOCKS_A_SHARE, STOCKS_US_HK
 
 mcp = FastMCP("stock-analysis-agent")
+
 
 
 def _default_targets(symbol: Optional[str], market: Optional[str]) -> List[Tuple[str, str]]:
@@ -43,17 +44,16 @@ def fetch_news(symbol: Optional[str] = None, market: Optional[str] = None, targe
 
 @mcp.tool()
 def fetch_analysis_bundle(symbol: Optional[str] = None, market: Optional[str] = None, target_date: Optional[str] = None, days: int = 30, days_lookback: int = 3, fetch_full_content: bool = False) -> list:
-    """Bundle price + news for downstream LLM use. If no symbol provided, uses defaults from config."""
+    """Bundle price + news for downstream LLM use. If no symbol provided, uses defaults from config. Uses concurrency."""
     targets = _default_targets(symbol, market)
-    return [
-        build_analysis_payload(sym, mkt, target_date=target_date, days=days, days_lookback=days_lookback, fetch_full_content=fetch_full_content)
-        for sym, mkt in targets
-    ]
+    # Use the new batch fetching capability
+    return fetch_batch_analysis(targets, days=days, days_lookback=days_lookback)
 
 
 @mcp.tool()
 def save_analysis_result_to_sqlite(
     symbol: str,
+
     market: str,
     run_at: Optional[str] = None,
     ref_date: Optional[str] = None,
@@ -96,9 +96,10 @@ def create_run_id(ref_date: Optional[str] = None, run_at: Optional[str] = None, 
     """Create a run record and return run_id for batch inserts."""
     conn = open_db(db_path)
     try:
-        from src.db import init_db
+        from src.database.core import init_db
 
         init_db(conn)
+
         conn.execute("BEGIN IMMEDIATE;")
         run_id = create_run(conn, run_at, ref_date)
         conn.execute("COMMIT;")

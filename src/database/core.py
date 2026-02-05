@@ -3,19 +3,19 @@ import json
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 from pathlib import Path
-
+import pandas as pd
 
 def _utc_now() -> str:
     return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def open_db(db_path: str) -> sqlite3.Connection:
-        db_file = Path(db_path)
-        if db_file.parent:
-            db_file.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(db_file))
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        return conn
+def open_db(db_path: str) -> sqlite3.Connection:
+    db_file = Path(db_path)
+    if db_file.parent:
+        db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.execute("""
@@ -116,6 +116,32 @@ def upsert_symbol(conn: sqlite3.Connection, symbol: str, market: str) -> int:
     ).fetchone()
     return int(row[0])
 
+def get_symbol_id(conn: sqlite3.Connection, symbol: str, market: str) -> Optional[int]:
+    row = conn.execute(
+        "SELECT id FROM symbols WHERE symbol = ? AND market = ?",
+        (symbol, market),
+    ).fetchone()
+    return int(row[0]) if row else None
+
+def get_latest_price_date(conn: sqlite3.Connection, symbol_id: int) -> Optional[str]:
+    row = conn.execute(
+        "SELECT MAX(trade_date) FROM price_daily WHERE symbol_id = ?",
+        (symbol_id,)
+    ).fetchone()
+    return row[0] if row else None
+
+def get_price_history_df(conn: sqlite3.Connection, symbol_id: int, days: int = 30) -> pd.DataFrame:
+    query = """
+    SELECT trade_date as Date, open as Open, high as High, low as Low, close as Close, volume as Volume
+    FROM price_daily 
+    WHERE symbol_id = ? 
+    ORDER BY trade_date DESC 
+    LIMIT ?
+    """
+    df = pd.read_sql_query(query, conn, params=(symbol_id, days))
+    if not df.empty:
+        df = df.sort_values('Date').reset_index(drop=True)
+    return df
 
 def create_run(conn: sqlite3.Connection, run_at: Optional[str], ref_date: Optional[str]) -> int:
     run_at_value = run_at or _utc_now()

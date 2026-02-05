@@ -1,0 +1,25 @@
+{
+  "stocks_a_share": [],
+  "stocks_us_hk": [
+    "1810.HK",
+    "MSFT",
+    "1024.HK",
+    "JD",
+    "0700.HK",
+    "BABA",
+    "3690.HK",
+    "PDD",
+    "GOOGL",
+    "AMZN",
+    "AAPL",
+    "NVDA",
+    "TSLA"
+  ],
+  "focus_sectors": [
+    "大宗商品",
+    "有色金属",
+    "光伏",
+    "石油天然气",
+    "电力设备"
+  ]
+}
