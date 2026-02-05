@@ -1,0 +1,289 @@
+import sqlite3
+import json
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional
+from pathlib import Path
+
+
+def _utc_now() -> str:
+    return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def open_db(db_path: str) -> sqlite3.Connection:
+        db_file = Path(db_path)
+        if db_file.parent:
+            db_file.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_file))
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        return conn
+
+def init_db(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS runs (
+      id INTEGER PRIMARY KEY,
+      run_at TEXT NOT NULL,
+      ref_date TEXT
+    );
+    """)
+
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS symbols (
+      id INTEGER PRIMARY KEY,
+      symbol TEXT NOT NULL,
+      market TEXT NOT NULL,
+      UNIQUE(symbol, market)
+    );
+    """)
+
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS news (
+      id INTEGER PRIMARY KEY,
+      run_id INTEGER NOT NULL,
+      title TEXT,
+      summary TEXT,
+      publish_time TEXT,
+      url TEXT,
+      full_text TEXT,
+      source TEXT,
+      impact_score REAL,
+      impact_reasoning TEXT,
+      model_name TEXT,
+      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+    );
+    """)
+
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS news_stock_sentiment (
+      id INTEGER PRIMARY KEY,
+      run_id INTEGER NOT NULL,
+      news_id INTEGER NOT NULL,
+      symbol_id INTEGER NOT NULL,
+      sentiment_score REAL,
+      reasoning TEXT,
+      affected_targets TEXT,
+      model_name TEXT,
+      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+      FOREIGN KEY(news_id) REFERENCES news(id) ON DELETE CASCADE,
+      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
+      UNIQUE(run_id, news_id, symbol_id)
+    );
+    """)
+
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS predictions (
+      id INTEGER PRIMARY KEY,
+      run_id INTEGER NOT NULL,
+      symbol_id INTEGER NOT NULL,
+      ref_date TEXT NOT NULL,
+      predicted_range TEXT,
+      trend_label TEXT,
+      prediction_text TEXT,
+      model_name TEXT,
+      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE
+    );
+    """)
+
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS price_daily (
+      id INTEGER PRIMARY KEY,
+      symbol_id INTEGER NOT NULL,
+      trade_date TEXT NOT NULL,
+      open REAL,
+      high REAL,
+      low REAL,
+      close REAL,
+      volume REAL,
+      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
+      UNIQUE(symbol_id, trade_date)
+    );
+    """)
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_news_run_id ON news(run_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sentiment_run_id ON news_stock_sentiment(run_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pred_run_id ON predictions(run_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_price_symbol_date ON price_daily(symbol_id, trade_date);")
+
+
+def upsert_symbol(conn: sqlite3.Connection, symbol: str, market: str) -> int:
+    conn.execute(
+        "INSERT OR IGNORE INTO symbols(symbol, market) VALUES (?, ?)",
+        (symbol, market),
+    )
+    row = conn.execute(
+        "SELECT id FROM symbols WHERE symbol = ? AND market = ?",
+        (symbol, market),
+    ).fetchone()
+    return int(row[0])
+
+
+def create_run(conn: sqlite3.Connection, run_at: Optional[str], ref_date: Optional[str]) -> int:
+    run_at_value = run_at or _utc_now()
+    conn.execute(
+        "INSERT INTO runs(run_at, ref_date) VALUES (?, ?)",
+        (run_at_value, ref_date),
+    )
+    row = conn.execute("SELECT last_insert_rowid()").fetchone()
+    return int(row[0])
+
+
+def insert_news(
+    conn: sqlite3.Connection,
+    run_id: int,
+    items: Iterable[Dict[str, Any]],
+) -> List[int]:
+    news_ids: List[int] = []
+    for item in items:
+        conn.execute(
+            """
+            INSERT INTO news(
+              run_id, title, summary, publish_time, url, full_text, source,
+              impact_score, impact_reasoning, model_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                item.get("title"),
+                item.get("summary"),
+                item.get("publish_time"),
+                item.get("url"),
+                item.get("full_text"),
+                item.get("source"),
+                item.get("impact_score"),
+                item.get("impact_reasoning"),
+                item.get("model_name"),
+            ),
+        )
+        row = conn.execute("SELECT last_insert_rowid()").fetchone()
+        news_ids.append(int(row[0]))
+    return news_ids
+
+
+def insert_news_sentiments(
+    conn: sqlite3.Connection,
+    run_id: int,
+    symbol_id: int,
+    news_ids: List[int],
+    sentiments: Iterable[Dict[str, Any]],
+) -> None:
+    for item in sentiments:
+        news_index = int(item.get("news_index", -1))
+        if news_index < 0 or news_index >= len(news_ids):
+            continue
+        affected_targets = item.get("affected_targets")
+        affected_targets_json = json.dumps(affected_targets, ensure_ascii=False) if affected_targets is not None else None
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO news_stock_sentiment(
+              run_id, news_id, symbol_id, sentiment_score, reasoning, affected_targets, model_name
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                news_ids[news_index],
+                symbol_id,
+                item.get("sentiment_score"),
+                item.get("reasoning"),
+                affected_targets_json,
+                item.get("model_name"),
+            ),
+        )
+
+
+def insert_prediction(
+    conn: sqlite3.Connection,
+    run_id: int,
+    symbol_id: int,
+    ref_date: Optional[str],
+    prediction: Optional[Dict[str, Any]],
+) -> None:
+    if not prediction:
+        return
+    conn.execute(
+        """
+        INSERT INTO predictions(
+          run_id, symbol_id, ref_date, predicted_range, trend_label, prediction_text, model_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            symbol_id,
+            ref_date or prediction.get("ref_date"),
+            prediction.get("predicted_range"),
+            prediction.get("trend_label"),
+            prediction.get("prediction_text"),
+            prediction.get("model_name"),
+        ),
+    )
+
+
+def insert_price_daily(
+    conn: sqlite3.Connection,
+    symbol_id: int,
+    rows: Iterable[Dict[str, Any]],
+) -> None:
+    for row in rows:
+        trade_date = row.get("Date") or row.get("date")
+        if not trade_date:
+            continue
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO price_daily(
+              symbol_id, trade_date, open, high, low, close, volume
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                symbol_id,
+                trade_date,
+                row.get("Open"),
+                row.get("High"),
+                row.get("Low"),
+                row.get("Close"),
+                row.get("Volume"),
+            ),
+        )
+
+
+def save_analysis_result(
+    db_path: str,
+    symbol: str,
+    market: str,
+    run_at: Optional[str],
+    ref_date: Optional[str],
+    price_rows: Optional[List[Dict[str, Any]]],
+    news: Optional[List[Dict[str, Any]]],
+    news_sentiments: Optional[List[Dict[str, Any]]],
+    prediction: Optional[Dict[str, Any]],
+    run_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    conn = open_db(db_path)
+    try:
+        init_db(conn)
+        conn.execute("BEGIN IMMEDIATE;")
+
+        symbol_id = upsert_symbol(conn, symbol, market)
+        active_run_id = run_id or create_run(conn, run_at, ref_date)
+
+        news_items = news or []
+        news_ids = insert_news(conn, active_run_id, news_items)
+
+        if news_sentiments:
+            insert_news_sentiments(conn, active_run_id, symbol_id, news_ids, news_sentiments)
+
+        if price_rows:
+            insert_price_daily(conn, symbol_id, price_rows)
+
+        insert_prediction(conn, active_run_id, symbol_id, ref_date, prediction)
+
+        conn.execute("COMMIT;")
+        return {
+            "ok": True,
+            "run_id": active_run_id,
+            "symbol_id": symbol_id,
+            "news_count": len(news_items),
+        }
+    except Exception as exc:
+        conn.execute("ROLLBACK;")
+        return {"ok": False, "error": str(exc)}
+    finally:
+        conn.close()

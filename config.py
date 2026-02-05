@@ -1,11 +1,4 @@
 import os
-from dotenv import load_dotenv
-
-load_dotenv()
-
-# Configuration
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-MODEL_NAME = os.getenv("MODEL_NAME", "gpt-3.5-turbo")
 
 # Example lists of stocks to monitor
 # A-shares (symbol format for akshare usually involves specific exchange codes, but here we just list codes)

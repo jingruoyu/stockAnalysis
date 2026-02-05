@@ -78,7 +78,8 @@ def get_latest_news(symbol, market="US", target_date=None, days_lookback=3):
                             "title": row.get("新闻标题", ""),
                             "summary": (row.get("新闻内容") or "")[:200],
                             "publish_time": pub_time,
-                            "url": row.get("新闻链接", "")
+                            "url": row.get("新闻链接", ""),
+                            "source": "akshare"
                         })
                         if len(news_list) >= 5:
                             break
@@ -88,7 +89,7 @@ def get_latest_news(symbol, market="US", target_date=None, days_lookback=3):
     else:
         try:
             ticker = yf.Ticker(symbol)
-            news = ticker.news
+            news = ticker.news or []
             for item in news:
                 # Handle new yfinance news structure
                 content = item.get('content', {})
@@ -121,7 +122,8 @@ def get_latest_news(symbol, market="US", target_date=None, days_lookback=3):
                         "title": content.get('title', ''),
                         "summary": content.get('summary', ''),
                         "publish_time": pub_time_str,
-                        "url": url
+                        "url": url,
+                        "source": "yfinance"
                     })
                     if len(news_list) >= 5:
                         break

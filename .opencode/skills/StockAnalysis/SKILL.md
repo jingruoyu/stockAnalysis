@@ -1,6 +1,6 @@
 ---
 name: stock-analysis
-description: Data-only stock context fetcher for MCP agents (prices + news)
+description: Assist users in analyzing stock and news data, and store the final data
 license: MIT
 compatibility: opencode
 metadata:
@@ -15,6 +15,7 @@ metadata:
 - Fetch recent news (optionally scrape full text paragraphs)
 - Bundle price + news payloads for downstream LLM reasoning (LLM runs outside)
 - If no symbol is provided, use the default stock lists defined in config.py
+- Persist analysis results to SQLite via MCP tool calls
 
 ## When to use me
 
@@ -24,55 +25,61 @@ metadata:
 
 ## Automated Analysis Workflow
 
-This skill is designed for fully automated stock analysis:
+## Purpose
 
-1. **Default Stock Lists**: Uses predefined stock lists from config.py:
-   - A-shares: Chinese domestic stocks (AkShare)
-   - US/HK: International tech stocks like Xiaomi, MSFT, Kuaishou, JD, Tencent, Alibaba, etc.
+- Fetch stock price and news context for LLM analysis.
+- Support default stock lists from config.py when no symbol is provided.
+- Persist analysis results to SQLite via MCP tool calls.
 
-2. **Data Fetching**: Automatically fetches:
-   - 30-day price history (customizable)
-   - Recent 3-day news coverage (customizable)
-   - Market data for all configured stocks
+## Required behavior
 
-3. **Direct Analysis**: When invoked with no symbol parameter, automatically analyzes all default stocks without requiring user input
+- Always create a `run_id` via `create_run_id` and persist results with `save_analysis_result_to_sqlite`.
+- Only pass news with `impact_score >= 0.5` to downstream steps.
+- Prediction output must include 5-day daily movement ranges (D+1 to D+5).
 
-4. **No User Prompts**: The workflow is designed to run autonomously - just call the analysis function and receive comprehensive market data
+## MCP tools
 
-**Usage**: Simply call `fetch_analysis_bundle()` without parameters for automatic multi-stock analysis, or specify parameters for targeted analysis.
+- `fetch_analysis_bundle()` for data collection
+- `create_run_id` for batch run id
+- `save_analysis_result_to_sqlite` for persistence (default db_path: `data/stock_analysis.db`)
 
-## LLM Prompts (Reference)
+## LLM prompts (reference)
 
-### News Impact Scoring (0 to 1)
+News impact scoring (0-1):
 
 ```
-You are a financial news analyst. Evaluate the potential impact of the following news on the stock market or specific stocks.
+You are a financial news analyst.
+Evaluate the overall market impact of this news item.
 
 News Title: {title}
 News Summary: {summary}
 
-Give a score from 0 to 1, where 0 is irrelevant/no impact, and 1 is huge market-moving impact.
+Score the impact from 0 to 1:
+0 = no meaningful market impact
+1 = huge market-moving impact
+
 Only return the number, nothing else.
 ```
 
-### News Sentiment Analysis (-1 to 1)
+News sentiment (per stock, -1 to 1):
 
 ```
-You are a senior stock analyst. Read the following news content and analyze its impact.
+You are a senior stock analyst.
+Analyze this news sentiment for the SPECIFIC stock below.
 
+Target Stock: {symbol}
 Content:
 {content}
 
-Tasks:
-1. Identify the affected stock sectors or specific stocks.
-2. Determine if the news is positive (bullish) or negative (bearish).
-3. Assign a sentiment score from -1 (Extremely Negative) to 1 (Extremely Positive).
+Return ONLY a JSON object with keys:
+- "sentiment_score" (-1 to 1)
+- "reasoning" (brief)
+- "affected_targets" (list of strings)
 
-Output format explanation:
-Return ONLY a JSON object with keys: "affected_targets" (list of strings), "sentiment_score" (float), "reasoning" (brief string).
+Do not include any other text.
 ```
 
-### 3-Day Trend Prediction
+5-day daily range prediction:
 
 ```
 You are a stock market expert.
@@ -85,11 +92,17 @@ Historical Price Data (Last few days):
 Recent News Analysis:
 {news_analysis}
 
-Based on the technical data (prices) and fundamental data (news sentiment), predict the trend for the next 3 days.
+Based on the technical data (prices) and fundamental data (news sentiment), predict the daily movement range for the next 5 days.
 
 Output format:
 1. Analysis of current situation.
 2. Prediction text summarizing the expected movement.
-3. PREDICTED MOVEMENT RANGE: [e.g. +1.5% to +3.0% or -2% to 0%] (Must include this line)
+3. DAILY RANGE (next 5 days):
+   - D+1: [e.g. +0.5% to +1.2%]
+   - D+2: [e.g. -0.3% to +0.6%]
+   - D+3: [e.g. -1.0% to +0.2%]
+   - D+4: [e.g. +0.2% to +1.0%]
+   - D+5: [e.g. -0.5% to +0.8%]
 4. End with a concise "Trend: [Bullish/Bearish/Neutral]" line.
 ```
+         "model_name": "your-llm"

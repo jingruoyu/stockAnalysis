@@ -1,0 +1,16 @@
+{
+  "name": "stock-analysis-dashboard-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^9.4.5",
+    "cors": "^2.8.5",
+    "csv-stringify": "^6.5.0",
+    "express": "^4.19.2"
+  }
+}

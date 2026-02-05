@@ -1,6 +1,7 @@
 from mcp.server.fastmcp import FastMCP
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Dict, Any
 from src.tools import get_price_history, get_news, build_analysis_payload
+from src.db import save_analysis_result, create_run, open_db
 from config import STOCKS_A_SHARE, STOCKS_US_HK
 
 mcp = FastMCP("stock-analysis-agent")
@@ -48,6 +49,65 @@ def fetch_analysis_bundle(symbol: Optional[str] = None, market: Optional[str] = 
         build_analysis_payload(sym, mkt, target_date=target_date, days=days, days_lookback=days_lookback, fetch_full_content=fetch_full_content)
         for sym, mkt in targets
     ]
+
+
+@mcp.tool()
+def save_analysis_result_to_sqlite(
+    symbol: str,
+    market: str,
+    run_at: Optional[str] = None,
+    ref_date: Optional[str] = None,
+    price_rows: Optional[List[Dict[str, Any]]] = None,
+    news: Optional[List[Dict[str, Any]]] = None,
+    news_sentiments: Optional[List[Dict[str, Any]]] = None,
+    prediction: Optional[Dict[str, Any]] = None,
+    db_path: str = "data/stock_analysis.db",
+    run_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Save one symbol's analysis result into SQLite.
+
+    Parameters:
+    - symbol, market: target symbol and market.
+    - run_at, ref_date: optional timestamps for grouping.
+    - price_rows: list of OHLCV rows (keys: Date, Open, High, Low, Close, Volume).
+    - news: list of news items; can include impact_score and impact_reasoning.
+    - news_sentiments: list of per-news sentiment items. Each item must include news_index
+      referencing the index in the news list.
+    - prediction: dict containing predicted_range, trend_label, prediction_text, model_name.
+    - db_path: sqlite file path.
+    """
+    return save_analysis_result(
+        db_path=db_path,
+        symbol=symbol,
+        market=market,
+        run_at=run_at,
+        ref_date=ref_date,
+        price_rows=price_rows,
+        news=news,
+        news_sentiments=news_sentiments,
+        prediction=prediction,
+        run_id=run_id,
+    )
+
+
+@mcp.tool()
+def create_run_id(ref_date: Optional[str] = None, run_at: Optional[str] = None, db_path: str = "data/stock_analysis.db") -> Dict[str, Any]:
+    """Create a run record and return run_id for batch inserts."""
+    conn = open_db(db_path)
+    try:
+        from src.db import init_db
+
+        init_db(conn)
+        conn.execute("BEGIN IMMEDIATE;")
+        run_id = create_run(conn, run_at, ref_date)
+        conn.execute("COMMIT;")
+        return {"ok": True, "run_id": run_id}
+    except Exception as exc:
+        conn.execute("ROLLBACK;")
+        return {"ok": False, "error": str(exc)}
+    finally:
+        conn.close()
 
 if __name__ == "__main__":
     mcp.run()

@@ -17,6 +17,8 @@
 - 业务代码：src/
 - 配置：config.py
 - Skill 描述：.opencode/skills/StockAnalysis/SKILL.md
+- Dashboard 前端：dashboard/client/
+- Dashboard 后端：dashboard/server/
 
 ## MCP 配置
 
