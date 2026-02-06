@@ -70,8 +70,15 @@ app.get("/api/runs", (req, res) => {
 });
 
 app.get("/api/symbols", (req, res) => {
-  const items = queryAll("SELECT id, symbol, market FROM symbols ORDER BY symbol ASC");
-  res.json(items);
+  // Check if name column exists, if not use NULL
+  try {
+    const items = queryAll("SELECT id, symbol, market, name FROM symbols ORDER BY symbol ASC");
+    res.json(items);
+  } catch (err) {
+    // If name column doesn't exist, query without it
+    const items = queryAll("SELECT id, symbol, market, NULL as name FROM symbols ORDER BY symbol ASC");
+    res.json(items);
+  }
 });
 
 app.get("/api/news", (req, res) => {
@@ -234,40 +241,56 @@ app.get("/api/metrics/price-vs-prediction", (req, res) => {
   const refDate = prediction ? prediction.ref_date : null;
   let priceRows = [];
   if (refDate) {
+    // Get 31 days starting from ref_date with OHLC data
     priceRows = queryAll(
-      `SELECT trade_date, close FROM price_daily
+      `SELECT trade_date, open, high, low, close, volume FROM price_daily
        WHERE symbol_id = @symbolId AND trade_date >= @refDate
        ORDER BY trade_date ASC
-       LIMIT 6`,
+       LIMIT 31`,
       { symbolId, refDate }
     );
   }
-  if (priceRows.length < 2) {
+  
+  // If we don't have enough data from refDate, get the most recent 31 days
+  if (priceRows.length < 10) {
     priceRows = queryAll(
-      `SELECT trade_date, close FROM price_daily
+      `SELECT trade_date, open, high, low, close, volume FROM price_daily
        WHERE symbol_id = @symbolId
        ORDER BY trade_date DESC
-       LIMIT 6`,
+       LIMIT 31`,
       { symbolId }
     ).reverse();
   }
-  if (priceRows.length < 2 && !prediction) {
+  if (priceRows.length < 1 && !prediction) {
     return res.json({ prediction: null, series: [] });
   }
 
   const ranges = prediction ? parseDailyRanges(prediction.prediction_text) : [];
+  const basePrice = priceRows.length > 0 ? priceRows[0].close : 100;
   const series = [];
-  for (let i = 1; i < priceRows.length; i += 1) {
-    const prev = priceRows[i - 1];
-    const current = priceRows[i];
-    const actualChange = prev.close ? ((current.close - prev.close) / prev.close) * 100 : null;
-    const range = ranges.find((r) => r.dayOffset === i);
+  
+  for (let i = 0; i < priceRows.length; i += 1) {
+    const row = priceRows[i];
+    
+    // Calculate predicted price range based on percentage changes from base price
+    const range = ranges.find((r) => r.dayOffset === (i + 1));
+    let predictedLower = null;
+    let predictedUpper = null;
+    
+    if (range && basePrice) {
+      predictedLower = basePrice * (1 + range.lower / 100);
+      predictedUpper = basePrice * (1 + range.upper / 100);
+    }
+    
     series.push({
-      dayOffset: i,
-      date: current.trade_date,
-      actualChangePct: actualChange,
-      predictedLower: range ? range.lower : null,
-      predictedUpper: range ? range.upper : null
+      date: row.trade_date,
+      open: row.open,
+      high: row.high,
+      low: row.low,
+      close: row.close,
+      volume: row.volume,
+      predictedLower: predictedLower,
+      predictedUpper: predictedUpper
     });
   }
 
@@ -282,25 +305,74 @@ app.get("/api/metrics/news", (req, res) => {
     return res.status(400).json({ error: "symbolId is required" });
   }
 
-  const where = ["s.symbol_id = @symbolId"];
   const params = { symbolId };
+  
+  let query;
   if (runId) {
-    where.push("s.run_id = @runId");
     params.runId = runId;
+    query = `SELECT n.id, n.title, n.publish_time, n.impact_score,
+            COALESCE(s.sentiment_score, 0) as sentiment_score, s.reasoning
+     FROM news n
+     LEFT JOIN news_stock_sentiment s ON s.news_id = n.id AND s.symbol_id = @symbolId
+     WHERE n.run_id = @runId
+     ORDER BY n.impact_score DESC, n.publish_time DESC
+     LIMIT 100`;
+  } else {
+    query = `SELECT n.id, n.title, n.publish_time, n.impact_score,
+            COALESCE(s.sentiment_score, 0) as sentiment_score, s.reasoning
+     FROM news n
+     LEFT JOIN news_stock_sentiment s ON s.news_id = n.id AND s.symbol_id = @symbolId
+     WHERE n.run_id = (SELECT MAX(id) FROM runs)
+     ORDER BY n.impact_score DESC, n.publish_time DESC
+     LIMIT 100`;
   }
-  const whereClause = `WHERE ${where.join(" AND ")}`;
 
-  const rows = queryAll(
-    `SELECT n.id, n.title, n.publish_time, n.impact_score,
-            s.sentiment_score, s.reasoning
-     FROM news_stock_sentiment s
-     JOIN news n ON n.id = s.news_id
-     ${whereClause}
-     ORDER BY n.publish_time DESC
-     LIMIT 200`,
-    params
-  );
+  const rows = queryAll(query, params);
   res.json({ items: rows });
+});
+
+app.get("/api/predictions/by-runs", (req, res) => {
+  const symbolId = req.query.symbolId ? Number(req.query.symbolId) : null;
+  
+  if (!symbolId) {
+    return res.status(400).json({ error: "symbolId is required" });
+  }
+
+  // Get all predictions for the symbol grouped by run
+  const predictions = queryAll(
+    `SELECT p.*, r.run_at, r.ref_date as run_ref_date, s.symbol, s.market
+     FROM predictions p
+     JOIN runs r ON r.id = p.run_id
+     JOIN symbols s ON s.id = p.symbol_id
+     WHERE p.symbol_id = @symbolId
+     ORDER BY r.id DESC, p.ref_date DESC`,
+    { symbolId }
+  );
+
+  // Group by run_id
+  const grouped = {};
+  predictions.forEach(pred => {
+    if (!grouped[pred.run_id]) {
+      grouped[pred.run_id] = {
+        run_id: pred.run_id,
+        run_at: pred.run_at,
+        run_ref_date: pred.run_ref_date,
+        symbol: pred.symbol,
+        market: pred.market,
+        predictions: []
+      };
+    }
+    grouped[pred.run_id].predictions.push({
+      id: pred.id,
+      ref_date: pred.ref_date,
+      trend_label: pred.trend_label,
+      predicted_range: pred.predicted_range,
+      prediction_text: pred.prediction_text
+    });
+  });
+
+  const items = Object.values(grouped);
+  res.json({ items });
 });
 
 app.use((req, res) => {

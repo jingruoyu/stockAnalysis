@@ -7,6 +7,7 @@ import {
   getNews,
   getPriceVsPrediction,
   getNewsMetrics,
+  getPredictionsByRuns,
   exportNewsUrl,
   exportPredictionsUrl
 } from "./api.js";
@@ -16,6 +17,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
   Legend,
   Line,
   LineChart,
@@ -24,6 +26,50 @@ import {
   XAxis,
   YAxis
 } from "recharts";
+
+// Custom Candlestick component for K-line chart
+const Candlestick = (props) => {
+  const { x, width, open, close, high, low, yAxis } = props;
+  
+  if (!open || !close || !high || !low || !yAxis) return null;
+  
+  const isRise = close >= open;
+  const color = isRise ? "#10b981" : "#ef4444";
+  
+  // Convert price values to Y coordinates
+  const yHigh = yAxis(high);
+  const yLow = yAxis(low);
+  const yOpen = yAxis(open);
+  const yClose = yAxis(close);
+  
+  const bodyY = Math.min(yOpen, yClose);
+  const bodyHeight = Math.abs(yOpen - yClose) || 1;
+  const centerX = x + width / 2;
+  
+  return (
+    <g>
+      {/* High-Low shadow line */}
+      <line
+        x1={centerX}
+        y1={yHigh}
+        x2={centerX}
+        y2={yLow}
+        stroke={color}
+        strokeWidth={1}
+      />
+      {/* Open-Close body */}
+      <rect
+        x={x + 2}
+        y={bodyY}
+        width={width - 4}
+        height={bodyHeight}
+        fill={isRise ? color : "white"}
+        stroke={color}
+        strokeWidth={1.5}
+      />
+    </g>
+  );
+};
 
 function formatRunLabel(run) {
   if (!run) return "-";
@@ -38,6 +84,7 @@ export default function App() {
   const [selectedSymbolId, setSelectedSymbolId] = useState("");
   const [priceMetrics, setPriceMetrics] = useState({ prediction: null, series: [] });
   const [newsMetrics, setNewsMetrics] = useState({ items: [] });
+  const [predictionsByRuns, setPredictionsByRuns] = useState({ items: [] });
   const [predictions, setPredictions] = useState({ items: [], total: 0, page: 1, pageSize: 20 });
   const [news, setNews] = useState({ items: [], total: 0, page: 1, pageSize: 20 });
   const [error, setError] = useState("");
@@ -74,6 +121,7 @@ export default function App() {
     if (!selectedSymbolId) {
       setPriceMetrics({ prediction: null, series: [] });
       setNewsMetrics({ items: [] });
+      setPredictionsByRuns({ items: [] });
       return;
     }
 
@@ -83,6 +131,10 @@ export default function App() {
 
     getNewsMetrics({ symbolId: selectedSymbolId, runId: selectedRunId || undefined })
       .then(setNewsMetrics)
+      .catch((err) => setError(err.message));
+
+    getPredictionsByRuns({ symbolId: selectedSymbolId })
+      .then(setPredictionsByRuns)
       .catch((err) => setError(err.message));
   }, [selectedSymbolId, selectedRunId]);
 
@@ -99,6 +151,32 @@ export default function App() {
         {error && <div className="error">{error}</div>}
       </header>
 
+      <div className="main-layout">
+        {/* Left sidebar with stock list */}
+        <aside className="stock-sidebar">
+          <h3>Stocks</h3>
+          <div className="stock-list">
+            {symbols.map((symbol) => {
+              const displaySymbol = symbol.symbol.replace(/\.(hk|us)$/i, '');
+              const isSelected = String(symbol.id) === String(selectedSymbolId);
+              return (
+                <div
+                  key={symbol.id}
+                  className={`stock-item ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedSymbolId(String(symbol.id))}
+                >
+                  <div className="stock-symbol">{displaySymbol}</div>
+                  <div className="stock-market">{symbol.market}</div>
+                  {symbol.name && <div className="stock-name">{symbol.name}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Main content area */}
+        <div className="content-area">
+
       <section className="filters">
         <div>
           <label>Run</label>
@@ -107,17 +185,6 @@ export default function App() {
             {runs.map((run) => (
               <option key={run.id} value={run.id}>
                 {formatRunLabel(run)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label>Symbol</label>
-          <select value={selectedSymbolId} onChange={(e) => setSelectedSymbolId(e.target.value)}>
-            <option value="">Select symbol</option>
-            {symbols.map((symbol) => (
-              <option key={symbol.id} value={symbol.id}>
-                {symbol.symbol} ({symbol.market})
               </option>
             ))}
           </select>
@@ -145,23 +212,140 @@ export default function App() {
         </section>
       )}
 
+      {!selectedSymbolId && (
+        <section className="card">
+          <div style={{ textAlign: 'center', padding: '40px 20px' }}>
+            <h2 style={{ color: '#64748b', fontWeight: 'normal' }}>Welcome to Stock Analysis Dashboard</h2>
+            <p style={{ color: '#94a3b8', marginTop: '12px' }}>
+              Please select a stock from the left panel to view detailed analysis, predictions, and news.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {selectedSymbolId && (
+        <>
       <section className="card">
-        <h2>Prediction vs Actual (5-day)</h2>
+        <h2>Stock Price & Prediction (30-day)</h2>
         {priceMetrics.series.length === 0 ? (
-          <p className="muted">Select a symbol to see predicted vs actual movement.</p>
+          <p className="muted">Select a symbol to see stock price and prediction.</p>
         ) : (
-          <ResponsiveContainer width="100%" height={320}>
-            <LineChart data={priceMetrics.series}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" />
-              <YAxis unit="%" />
-              <Tooltip />
-              <Legend />
-              <Line type="monotone" dataKey="actualChangePct" name="Actual %" stroke="#2563eb" />
-              <Area type="monotone" dataKey="predictedUpper" name="Predicted Upper" stroke="#22c55e" fill="#bbf7d0" fillOpacity={0.4} />
-              <Area type="monotone" dataKey="predictedLower" name="Predicted Lower" stroke="#f97316" fill="#fed7aa" fillOpacity={0.3} />
-            </LineChart>
-          </ResponsiveContainer>
+          <>
+            <ResponsiveContainer width="100%" height={500}>
+              <ComposedChart 
+                data={priceMetrics.series}
+                margin={{ top: 10, right: 30, left: 0, bottom: 60 }}
+              >
+                <defs>
+                  <linearGradient id="upperGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#22c55e" stopOpacity={0.4}/>
+                    <stop offset="95%" stopColor="#22c55e" stopOpacity={0.1}/>
+                  </linearGradient>
+                  <linearGradient id="lowerGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f97316" stopOpacity={0.1}/>
+                    <stop offset="95%" stopColor="#f97316" stopOpacity={0.4}/>
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis 
+                  dataKey="date" 
+                  angle={-45} 
+                  textAnchor="end" 
+                  height={80}
+                  tick={{ fontSize: 11 }}
+                />
+                <YAxis 
+                  domain={['dataMin - 5', 'dataMax + 5']}
+                  tick={{ fontSize: 12 }}
+                />
+                <Tooltip 
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const data = payload[0].payload;
+                      const change = data.open ? ((data.close - data.open) / data.open * 100) : 0;
+                      return (
+                        <div style={{ 
+                          backgroundColor: 'rgba(255, 255, 255, 0.95)', 
+                          padding: '12px', 
+                          border: '1px solid #ccc',
+                          borderRadius: '6px',
+                          boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                        }}>
+                          <p style={{ margin: 0, fontWeight: 'bold', fontSize: '13px' }}>{data.date}</p>
+                          <p style={{ margin: '6px 0 2px 0', color: '#666', fontSize: '12px' }}>
+                            Open: <strong>{data.open?.toFixed(2) ?? '-'}</strong> | Close: <strong>{data.close?.toFixed(2) ?? '-'}</strong>
+                          </p>
+                          <p style={{ margin: '2px 0', color: '#666', fontSize: '12px' }}>
+                            High: <strong>{data.high?.toFixed(2) ?? '-'}</strong> | Low: <strong>{data.low?.toFixed(2) ?? '-'}</strong>
+                          </p>
+                          <p style={{ margin: '2px 0', color: change >= 0 ? '#10b981' : '#ef4444', fontSize: '12px' }}>
+                            Change: <strong>{change.toFixed(2)}%</strong>
+                          </p>
+                          {data.predictedLower && data.predictedUpper && (
+                            <p style={{ margin: '6px 0 0 0', color: '#22c55e', fontSize: '12px', borderTop: '1px solid #e2e8f0', paddingTop: '6px' }}>
+                              Predicted: <strong>{data.predictedLower.toFixed(2)} - {data.predictedUpper.toFixed(2)}</strong>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <Legend wrapperStyle={{ paddingTop: '20px' }} />
+                
+                {/* Predicted range lines */}
+                <Line 
+                  type="monotone" 
+                  dataKey="predictedUpper" 
+                  name="Predicted Upper" 
+                  stroke="#22c55e" 
+                  strokeWidth={2}
+                  strokeDasharray="5 5"
+                  dot={false}
+                  connectNulls
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="predictedLower" 
+                  name="Predicted Lower" 
+                  stroke="#f97316" 
+                  strokeWidth={2}
+                  strokeDasharray="5 5"
+                  dot={false}
+                  connectNulls
+                />
+                
+                {/* Price lines for candlestick visualization */}
+                <Line 
+                  type="monotone" 
+                  dataKey="high" 
+                  stroke="#9ca3af"
+                  strokeWidth={0.5}
+                  dot={false}
+                  name="High"
+                  hide
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="low" 
+                  stroke="#9ca3af"
+                  strokeWidth={0.5}
+                  dot={false}
+                  name="Low"
+                  hide
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="close" 
+                  stroke="#2563eb"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                  name="Close Price"
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </>
         )}
         {priceMetrics.prediction && (
           <div className="callout">
@@ -177,17 +361,76 @@ export default function App() {
         {newsMetrics.items.length === 0 ? (
           <p className="muted">Select a symbol to see news impact and sentiment.</p>
         ) : (
-          <ResponsiveContainer width="100%" height={320}>
+          <ResponsiveContainer width="100%" height={400}>
             <BarChart data={newsMetrics.items}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis dataKey="title" hide />
               <YAxis />
-              <Tooltip />
+              <Tooltip 
+                content={({ active, payload }) => {
+                  if (active && payload && payload.length) {
+                    return (
+                      <div style={{ backgroundColor: 'white', padding: '10px', border: '1px solid #ccc', maxWidth: '300px' }}>
+                        <p style={{ margin: 0, fontWeight: 'bold', fontSize: '12px' }}>{payload[0].payload.title}</p>
+                        <p style={{ margin: '5px 0 0 0', fontSize: '11px' }}>Impact: {payload[0].value?.toFixed(2) ?? '-'}</p>
+                        <p style={{ margin: '3px 0 0 0', fontSize: '11px' }}>Sentiment: {payload[1]?.value?.toFixed(2) ?? '-'}</p>
+                      </div>
+                    );
+                  }
+                  return null;
+                }}
+              />
               <Legend />
               <Bar dataKey="impact_score" name="Impact" fill="#0ea5e9" />
               <Bar dataKey="sentiment_score" name="Sentiment" fill="#f97316" />
             </BarChart>
           </ResponsiveContainer>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>All Predictions by Run</h2>
+        {!selectedSymbolId ? (
+          <p className="muted">Select a symbol to see all predictions across all runs.</p>
+        ) : predictionsByRuns.items.length === 0 ? (
+          <p className="muted">No predictions available for this symbol.</p>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Run #</th>
+                  <th>Run Time</th>
+                  <th>Ref Date</th>
+                  <th>Trend</th>
+                  <th>Predicted Range</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {predictionsByRuns.items.map((runGroup) => 
+                  runGroup.predictions.map((pred, idx) => (
+                    <tr key={`${runGroup.run_id}-${pred.id}`}>
+                      {idx === 0 && (
+                        <>
+                          <td rowSpan={runGroup.predictions.length} style={{ verticalAlign: 'top', backgroundColor: '#f8fafc', fontWeight: 'bold' }}>
+                            #{runGroup.run_id}
+                          </td>
+                          <td rowSpan={runGroup.predictions.length} style={{ verticalAlign: 'top', backgroundColor: '#f8fafc' }}>
+                            {runGroup.run_at}
+                          </td>
+                        </>
+                      )}
+                      <td>{pred.ref_date}</td>
+                      <td>{pred.trend_label}</td>
+                      <td>{pred.predicted_range}</td>
+                      <td className="prediction-text">{pred.prediction_text}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -263,7 +506,7 @@ export default function App() {
             <p>{currentSymbol ? `${currentSymbol.symbol} (${currentSymbol.market})` : "-"}</p>
           </div>
           <div>
-            <h3>News Items (impact >= 0.5)</h3>
+            <h3>News Items (impact &gt;= 0.5)</h3>
             <p>{news.total}</p>
           </div>
           <div>
@@ -272,6 +515,11 @@ export default function App() {
           </div>
         </div>
       </section>
+      </>
+      )}
+        </div>
+      </div>
     </div>
   );
+}
 }

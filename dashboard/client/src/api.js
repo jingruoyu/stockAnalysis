@@ -29,6 +29,11 @@ export const getNewsMetrics = (params) => {
   return request(`/metrics/news?${query.toString()}`);
 };
 
+export const getPredictionsByRuns = (params) => {
+  const query = new URLSearchParams(params);
+  return request(`/predictions/by-runs?${query.toString()}`);
+};
+
 export const exportNewsUrl = (params) => {
   const query = new URLSearchParams(params);
   return `${API_BASE}/news/export?${query.toString()}`;

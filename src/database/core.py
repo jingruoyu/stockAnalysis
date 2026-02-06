@@ -51,6 +51,18 @@ def init_db(conn: sqlite3.Connection) -> None:
       FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
     );
     """)
+    
+    # Add unique constraint on URL to prevent duplicate news
+    # If URL is null, use title+publish_time combination
+    conn.execute("""
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_news_url_unique 
+    ON news(url) WHERE url IS NOT NULL;
+    """)
+    
+    conn.execute("""
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_news_title_time_unique 
+    ON news(title, publish_time) WHERE url IS NULL;
+    """)
 
     conn.execute("""
     CREATE TABLE IF NOT EXISTS news_stock_sentiment (
@@ -158,30 +170,59 @@ def insert_news(
     run_id: int,
     items: Iterable[Dict[str, Any]],
 ) -> List[int]:
+    """Insert news items with deduplication based on URL or title+publish_time."""
     news_ids: List[int] = []
     for item in items:
-        conn.execute(
-            """
-            INSERT INTO news(
-              run_id, title, summary, publish_time, url, full_text, source,
-              impact_score, impact_reasoning, model_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                run_id,
-                item.get("title"),
-                item.get("summary"),
-                item.get("publish_time"),
-                item.get("url"),
-                item.get("full_text"),
-                item.get("source"),
-                item.get("impact_score"),
-                item.get("impact_reasoning"),
-                item.get("model_name"),
-            ),
-        )
-        row = conn.execute("SELECT last_insert_rowid()").fetchone()
-        news_ids.append(int(row[0]))
+        url = item.get("url")
+        title = item.get("title")
+        publish_time = item.get("publish_time")
+        
+        # Check if news already exists
+        existing_id = None
+        if url:
+            # Check by URL first (most reliable)
+            row = conn.execute(
+                "SELECT id FROM news WHERE url = ? LIMIT 1",
+                (url,)
+            ).fetchone()
+            if row:
+                existing_id = int(row[0])
+        elif title and publish_time:
+            # Fallback to title+publish_time if no URL
+            row = conn.execute(
+                "SELECT id FROM news WHERE title = ? AND publish_time = ? LIMIT 1",
+                (title, publish_time)
+            ).fetchone()
+            if row:
+                existing_id = int(row[0])
+        
+        if existing_id:
+            # News already exists, update run_id if needed and reuse the ID
+            news_ids.append(existing_id)
+        else:
+            # Insert new news item
+            conn.execute(
+                """
+                INSERT INTO news(
+                  run_id, title, summary, publish_time, url, full_text, source,
+                  impact_score, impact_reasoning, model_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    title,
+                    item.get("summary"),
+                    publish_time,
+                    url,
+                    item.get("full_text"),
+                    item.get("source"),
+                    item.get("impact_score"),
+                    item.get("impact_reasoning"),
+                    item.get("model_name"),
+                ),
+            )
+            row = conn.execute("SELECT last_insert_rowid()").fetchone()
+            news_ids.append(int(row[0]))
     return news_ids
 
 
