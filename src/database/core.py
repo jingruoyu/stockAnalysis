@@ -18,103 +18,164 @@ def open_db(db_path: str) -> sqlite3.Connection:
     return conn
 
 def init_db(conn: sqlite3.Connection) -> None:
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS runs (
-      id INTEGER PRIMARY KEY,
-      run_at TEXT NOT NULL,
-      ref_date TEXT
-    );
-    """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS runs (
+            id INTEGER PRIMARY KEY,
+            run_at TEXT NOT NULL,
+            ref_date TEXT
+        );
+        """)
 
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS symbols (
-      id INTEGER PRIMARY KEY,
-      symbol TEXT NOT NULL,
-      market TEXT NOT NULL,
-      UNIQUE(symbol, market)
-    );
-    """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS symbols (
+            id INTEGER PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            market TEXT NOT NULL,
+            UNIQUE(symbol, market)
+        );
+        """)
 
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS news (
-      id INTEGER PRIMARY KEY,
-      run_id INTEGER NOT NULL,
-      title TEXT,
-      summary TEXT,
-      publish_time TEXT,
-      url TEXT,
-      full_text TEXT,
-      source TEXT,
-      impact_score REAL,
-      impact_reasoning TEXT,
-      model_name TEXT,
-      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
-    );
-    """)
-    
-    # Add unique constraint on URL to prevent duplicate news
-    # If URL is null, use title+publish_time combination
-    conn.execute("""
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_news_url_unique 
-    ON news(url) WHERE url IS NOT NULL;
-    """)
-    
-    conn.execute("""
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_news_title_time_unique 
-    ON news(title, publish_time) WHERE url IS NULL;
-    """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS news (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            title TEXT,
+            summary TEXT,
+            publish_time TEXT,
+            url TEXT,
+            full_text TEXT,
+            source TEXT,
+            impact_score REAL,
+            impact_reasoning TEXT,
+            model_name TEXT,
+            FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+        );
+        """)
 
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS news_stock_sentiment (
-      id INTEGER PRIMARY KEY,
-      run_id INTEGER NOT NULL,
-      news_id INTEGER NOT NULL,
-      symbol_id INTEGER NOT NULL,
-      sentiment_score REAL,
-      reasoning TEXT,
-      affected_targets TEXT,
-      model_name TEXT,
-      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
-      FOREIGN KEY(news_id) REFERENCES news(id) ON DELETE CASCADE,
-      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
-      UNIQUE(run_id, news_id, symbol_id)
-    );
-    """)
+        # Add unique constraint on URL to prevent duplicate news
+        # If URL is null, use title+publish_time combination
+        conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_news_url_unique
+        ON news(url) WHERE url IS NOT NULL;
+        """)
 
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS predictions (
-      id INTEGER PRIMARY KEY,
-      run_id INTEGER NOT NULL,
-      symbol_id INTEGER NOT NULL,
-      ref_date TEXT NOT NULL,
-      predicted_range TEXT,
-      trend_label TEXT,
-      prediction_text TEXT,
-      model_name TEXT,
-      FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
-      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE
-    );
-    """)
+        conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_news_title_time_unique
+        ON news(title, publish_time) WHERE url IS NULL;
+        """)
 
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS price_daily (
-      id INTEGER PRIMARY KEY,
-      symbol_id INTEGER NOT NULL,
-      trade_date TEXT NOT NULL,
-      open REAL,
-      high REAL,
-      low REAL,
-      close REAL,
-      volume REAL,
-      FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
-      UNIQUE(symbol_id, trade_date)
-    );
-    """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS news_stock_sentiment (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            news_id INTEGER NOT NULL,
+            symbol_id INTEGER NOT NULL,
+            sentiment_score REAL,
+            reasoning TEXT,
+            affected_targets TEXT,
+            model_name TEXT,
+            FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY(news_id) REFERENCES news(id) ON DELETE CASCADE,
+            FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
+            UNIQUE(run_id, news_id, symbol_id)
+        );
+        """)
 
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_news_run_id ON news(run_id);")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_sentiment_run_id ON news_stock_sentiment(run_id);")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_pred_run_id ON predictions(run_id);")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_price_symbol_date ON price_daily(symbol_id, trade_date);")
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS predictions (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            symbol_id INTEGER NOT NULL,
+            ref_date TEXT NOT NULL,
+            predicted_range TEXT,
+            trend_label TEXT,
+            prediction_text TEXT,
+            model_name TEXT,
+            FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE
+        );
+        """)
+
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_daily (
+            id INTEGER PRIMARY KEY,
+            symbol_id INTEGER NOT NULL,
+            trade_date TEXT NOT NULL,
+            open REAL,
+            high REAL,
+            low REAL,
+            close REAL,
+            volume REAL,
+            FOREIGN KEY(symbol_id) REFERENCES symbols(id) ON DELETE CASCADE,
+            UNIQUE(symbol_id, trade_date)
+        );
+        """)
+
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS sectors (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            code TEXT,
+            category TEXT,
+            source TEXT,
+            updated_at TEXT,
+            UNIQUE(name, code, category, source)
+        );
+        """)
+
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS sector_news (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            sector_id INTEGER NOT NULL,
+            title TEXT,
+            summary TEXT,
+            publish_time TEXT,
+            url TEXT,
+            full_text TEXT,
+            source TEXT,
+            impact_score REAL,
+            impact_reasoning TEXT,
+            model_name TEXT,
+            FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY(sector_id) REFERENCES sectors(id) ON DELETE CASCADE
+        );
+        """)
+
+        conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sector_news_url_unique
+        ON sector_news(url) WHERE url IS NOT NULL;
+        """)
+
+        conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sector_news_title_time_unique
+        ON sector_news(title, publish_time) WHERE url IS NULL;
+        """)
+
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS sector_predictions (
+            id INTEGER PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            sector_id INTEGER NOT NULL,
+            ref_date TEXT NOT NULL,
+            predicted_range TEXT,
+            trend_label TEXT,
+            prediction_text TEXT,
+            model_name TEXT,
+            FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY(sector_id) REFERENCES sectors(id) ON DELETE CASCADE
+        );
+        """)
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_news_run_id ON news(run_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sentiment_run_id ON news_stock_sentiment(run_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pred_run_id ON predictions(run_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_price_symbol_date ON price_daily(symbol_id, trade_date);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sector_name ON sectors(name);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sector_news_run_id ON sector_news(run_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sector_news_sector_id ON sector_news(sector_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sector_pred_run_id ON sector_predictions(run_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sector_pred_sector_id ON sector_predictions(sector_id);")
 
 
 def upsert_symbol(conn: sqlite3.Connection, symbol: str, market: str) -> int:
@@ -127,6 +188,51 @@ def upsert_symbol(conn: sqlite3.Connection, symbol: str, market: str) -> int:
         (symbol, market),
     ).fetchone()
     return int(row[0])
+
+
+def upsert_sector(
+    conn: sqlite3.Connection,
+    name: str,
+    code: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+    updated_at: Optional[str] = None,
+) -> int:
+    conn.execute(
+        "INSERT OR IGNORE INTO sectors(name, code, category, source, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (name, code, category, source, updated_at),
+    )
+    row = conn.execute(
+        """
+        SELECT id FROM sectors
+        WHERE name = ?
+          AND code IS ?
+          AND category IS ?
+          AND source IS ?
+        """,
+        (name, code, category, source),
+    ).fetchone()
+    return int(row[0])
+
+
+def get_sector_id(
+    conn: sqlite3.Connection,
+    name: str,
+    code: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Optional[int]:
+    row = conn.execute(
+        """
+        SELECT id FROM sectors
+        WHERE name = ?
+          AND code IS ?
+          AND category IS ?
+          AND source IS ?
+        """,
+        (name, code, category, source),
+    ).fetchone()
+    return int(row[0]) if row else None
 
 def get_symbol_id(conn: sqlite3.Connection, symbol: str, market: str) -> Optional[int]:
     row = conn.execute(
@@ -226,6 +332,63 @@ def insert_news(
     return news_ids
 
 
+def insert_sector_news(
+    conn: sqlite3.Connection,
+    run_id: int,
+    sector_id: int,
+    items: Iterable[Dict[str, Any]],
+) -> List[int]:
+    news_ids: List[int] = []
+    for item in items:
+        url = item.get("url")
+        title = item.get("title")
+        publish_time = item.get("publish_time")
+
+        existing_id = None
+        if url:
+            row = conn.execute(
+                "SELECT id FROM sector_news WHERE url = ? LIMIT 1",
+                (url,),
+            ).fetchone()
+            if row:
+                existing_id = int(row[0])
+        elif title and publish_time:
+            row = conn.execute(
+                "SELECT id FROM sector_news WHERE title = ? AND publish_time = ? LIMIT 1",
+                (title, publish_time),
+            ).fetchone()
+            if row:
+                existing_id = int(row[0])
+
+        if existing_id:
+            news_ids.append(existing_id)
+        else:
+            conn.execute(
+                """
+                INSERT INTO sector_news(
+                  run_id, sector_id, title, summary, publish_time, url, full_text, source,
+                  impact_score, impact_reasoning, model_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    sector_id,
+                    title,
+                    item.get("summary"),
+                    publish_time,
+                    url,
+                    item.get("full_text"),
+                    item.get("source"),
+                    item.get("impact_score"),
+                    item.get("impact_reasoning"),
+                    item.get("model_name"),
+                ),
+            )
+            row = conn.execute("SELECT last_insert_rowid()")
+            news_ids.append(int(row.fetchone()[0]))
+    return news_ids
+
+
 def insert_news_sentiments(
     conn: sqlite3.Connection,
     run_id: int,
@@ -275,6 +438,33 @@ def insert_prediction(
         (
             run_id,
             symbol_id,
+            ref_date or prediction.get("ref_date"),
+            prediction.get("predicted_range"),
+            prediction.get("trend_label"),
+            prediction.get("prediction_text"),
+            prediction.get("model_name"),
+        ),
+    )
+
+
+def insert_sector_prediction(
+    conn: sqlite3.Connection,
+    run_id: int,
+    sector_id: int,
+    ref_date: Optional[str],
+    prediction: Optional[Dict[str, Any]],
+) -> None:
+    if not prediction:
+        return
+    conn.execute(
+        """
+        INSERT INTO sector_predictions(
+          run_id, sector_id, ref_date, predicted_range, trend_label, prediction_text, model_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            sector_id,
             ref_date or prediction.get("ref_date"),
             prediction.get("predicted_range"),
             prediction.get("trend_label"),
@@ -347,6 +537,52 @@ def save_analysis_result(
             "ok": True,
             "run_id": active_run_id,
             "symbol_id": symbol_id,
+            "news_count": len(news_items),
+        }
+    except Exception as exc:
+        conn.execute("ROLLBACK;")
+        return {"ok": False, "error": str(exc)}
+    finally:
+        conn.close()
+
+
+def save_sector_analysis_result(
+    db_path: str,
+    sector_name: str,
+    sector_code: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+    run_at: Optional[str] = None,
+    ref_date: Optional[str] = None,
+    news: Optional[List[Dict[str, Any]]] = None,
+    prediction: Optional[Dict[str, Any]] = None,
+    run_id: Optional[int] = None,
+    updated_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    conn = open_db(db_path)
+    try:
+        init_db(conn)
+        conn.execute("BEGIN IMMEDIATE;")
+
+        sector_id = upsert_sector(
+            conn,
+            name=sector_name,
+            code=sector_code,
+            category=category,
+            source=source,
+            updated_at=updated_at,
+        )
+        active_run_id = run_id or create_run(conn, run_at, ref_date)
+
+        news_items = news or []
+        insert_sector_news(conn, active_run_id, sector_id, news_items)
+        insert_sector_prediction(conn, active_run_id, sector_id, ref_date, prediction)
+
+        conn.execute("COMMIT;")
+        return {
+            "ok": True,
+            "run_id": active_run_id,
+            "sector_id": sector_id,
             "news_count": len(news_items),
         }
     except Exception as exc:

@@ -12,6 +12,7 @@ async function request(path) {
 export const getOverview = () => request("/overview");
 export const getRuns = (page = 1, pageSize = 50) => request(`/runs?page=${page}&pageSize=${pageSize}`);
 export const getSymbols = () => request("/symbols");
+export const getSectors = () => request("/sectors");
 export const getPredictions = (params) => {
   const query = new URLSearchParams(params);
   return request(`/predictions?${query.toString()}`);
@@ -32,6 +33,11 @@ export const getNewsMetrics = (params) => {
 export const getPredictionsByRuns = (params) => {
   const query = new URLSearchParams(params);
   return request(`/predictions/by-runs?${query.toString()}`);
+};
+
+export const getSectorPredictions = (sectorId, params = {}) => {
+  const query = new URLSearchParams(params);
+  return request(`/sectors/${sectorId}/predictions?${query.toString()}`);
 };
 
 export const exportNewsUrl = (params) => {

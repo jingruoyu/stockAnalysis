@@ -1,8 +1,15 @@
 from mcp.server.fastmcp import FastMCP
 from typing import Optional, List, Tuple, Dict, Any
-from src.tools import get_price_history, get_news, build_analysis_payload, fetch_batch_analysis
-from src.database.core import save_analysis_result, create_run, open_db, init_db
-from src.config import STOCKS_A_SHARE, STOCKS_US_HK
+from src.tools import (
+    get_price_history,
+    get_news,
+    build_analysis_payload,
+    fetch_batch_analysis,
+    get_sector_info,
+    get_sector_news,
+)
+from src.database.core import save_analysis_result, save_sector_analysis_result, create_run, open_db, init_db
+from src.config import STOCKS_A_SHARE, STOCKS_US_HK, FOCUS_SECTORS
 
 mcp = FastMCP("stock-analysis-agent")
 
@@ -22,6 +29,12 @@ def _default_targets(symbol: Optional[str], market: Optional[str]) -> List[Tuple
     for s in STOCKS_US_HK:
         targets.append((s, "US/HK"))
     return targets
+
+
+def _default_sectors(sector: Optional[str]) -> List[str]:
+    if sector:
+        return [sector]
+    return list(FOCUS_SECTORS)
 
 
 @mcp.tool()
@@ -86,6 +99,55 @@ def save_analysis_result_to_sqlite(
         price_rows=price_rows,
         news=news,
         news_sentiments=news_sentiments,
+        prediction=prediction,
+        run_id=run_id,
+    )
+
+
+@mcp.tool()
+def fetch_sector_analysis(
+    sector: Optional[str] = None,
+    category: Optional[str] = None,
+    target_date: Optional[str] = None,
+    days_lookback: int = 3,
+) -> list:
+    """Fetch sector info + news for configured sectors or a single sector."""
+    targets = _default_sectors(sector)
+    results = []
+    for name in targets:
+        info = get_sector_info(name, category=category)
+        news = get_sector_news(name, category=category, target_date=target_date, days_lookback=days_lookback)
+        results.append({
+            "sector": info.get("sector"),
+            "info": info,
+            "news": news,
+        })
+    return results
+
+
+@mcp.tool()
+def save_sector_prediction(
+    sector_name: str,
+    sector_code: Optional[str] = None,
+    category: Optional[str] = None,
+    source: Optional[str] = None,
+    run_at: Optional[str] = None,
+    ref_date: Optional[str] = None,
+    news: Optional[List[Dict[str, Any]]] = None,
+    prediction: Optional[Dict[str, Any]] = None,
+    db_path: str = "data/stock_analysis.db",
+    run_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Save a sector prediction and related news into SQLite."""
+    return save_sector_analysis_result(
+        db_path=db_path,
+        sector_name=sector_name,
+        sector_code=sector_code,
+        category=category,
+        source=source,
+        run_at=run_at,
+        ref_date=ref_date,
+        news=news,
         prediction=prediction,
         run_id=run_id,
     )

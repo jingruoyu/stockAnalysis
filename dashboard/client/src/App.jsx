@@ -3,11 +3,13 @@ import {
   getOverview,
   getRuns,
   getSymbols,
+  getSectors,
   getPredictions,
   getNews,
   getPriceVsPrediction,
   getNewsMetrics,
   getPredictionsByRuns,
+  getSectorPredictions,
   exportNewsUrl,
   exportPredictionsUrl
 } from "./api.js";
@@ -80,13 +82,16 @@ export default function App() {
   const [overview, setOverview] = useState(null);
   const [runs, setRuns] = useState([]);
   const [symbols, setSymbols] = useState([]);
+  const [sectors, setSectors] = useState([]);
   const [selectedRunId, setSelectedRunId] = useState("");
   const [selectedSymbolId, setSelectedSymbolId] = useState("");
+  const [selectedSectorId, setSelectedSectorId] = useState("");
   const [priceMetrics, setPriceMetrics] = useState({ prediction: null, series: [] });
   const [newsMetrics, setNewsMetrics] = useState({ items: [] });
   const [predictionsByRuns, setPredictionsByRuns] = useState({ items: [] });
   const [predictions, setPredictions] = useState({ items: [], total: 0, page: 1, pageSize: 20 });
   const [news, setNews] = useState({ items: [], total: 0, page: 1, pageSize: 20 });
+  const [sectorPredictions, setSectorPredictions] = useState({ items: [], total: 0, page: 1, pageSize: 20 });
   const [error, setError] = useState("");
 
   const queryParams = useMemo(() => {
@@ -97,16 +102,22 @@ export default function App() {
   }, [selectedRunId, selectedSymbolId]);
 
   useEffect(() => {
-    Promise.all([getOverview(), getRuns(), getSymbols()])
-      .then(([overviewData, runsData, symbolsData]) => {
+    Promise.all([getOverview(), getRuns(), getSymbols(), getSectors()])
+      .then(([overviewData, runsData, symbolsData, sectorsData]) => {
         setOverview(overviewData);
         setRuns(runsData.items || []);
         setSymbols(symbolsData || []);
+        setSectors(sectorsData || []);
       })
       .catch((err) => setError(err.message));
   }, []);
 
   useEffect(() => {
+    if (!selectedSymbolId) {
+      setPredictions({ items: [], total: 0, page: 1, pageSize: 20 });
+      setNews({ items: [], total: 0, page: 1, pageSize: 20 });
+      return;
+    }
     const params = { ...queryParams, page: 1, pageSize: 20 };
     getPredictions(params)
       .then((data) => setPredictions(data))
@@ -138,8 +149,24 @@ export default function App() {
       .catch((err) => setError(err.message));
   }, [selectedSymbolId, selectedRunId]);
 
+  useEffect(() => {
+    if (!selectedSectorId) {
+      setSectorPredictions({ items: [], total: 0, page: 1, pageSize: 20 });
+      return;
+    }
+    const params = {};
+    if (selectedRunId) params.runId = selectedRunId;
+    params.page = 1;
+    params.pageSize = 20;
+    getSectorPredictions(selectedSectorId, params)
+      .then((data) => setSectorPredictions(data))
+      .catch((err) => setError(err.message));
+  }, [selectedSectorId, selectedRunId]);
+
   const currentRun = runs.find((run) => String(run.id) === String(selectedRunId));
   const currentSymbol = symbols.find((symbol) => String(symbol.id) === String(selectedSymbolId));
+  const currentSector = sectors.find((sector) => String(sector.id) === String(selectedSectorId));
+  const hasSelection = Boolean(selectedSymbolId || selectedSectorId);
 
   return (
     <div className="app">
@@ -154,8 +181,30 @@ export default function App() {
       <div className="main-layout">
         {/* Left sidebar with stock list */}
         <aside className="stock-sidebar">
-          <h3>Stocks</h3>
+          <h3>Sectors</h3>
           <div className="stock-list">
+            {sectors.length === 0 && <div className="empty-list">No sectors yet</div>}
+            {sectors.map((sector) => {
+              const isSelected = String(sector.id) === String(selectedSectorId);
+              return (
+                <div
+                  key={sector.id}
+                  className={`stock-item sector-item ${isSelected ? 'selected' : ''}`}
+                  onClick={() => {
+                    setSelectedSectorId(String(sector.id));
+                    setSelectedSymbolId("");
+                  }}
+                >
+                  <div className="stock-symbol">{sector.name}</div>
+                  {sector.category && <div className="stock-market">{sector.category}</div>}
+                </div>
+              );
+            })}
+          </div>
+
+          <h3 style={{ marginTop: '24px' }}>Stocks</h3>
+          <div className="stock-list">
+            {symbols.length === 0 && <div className="empty-list">No stocks yet</div>}
             {symbols.map((symbol) => {
               const displaySymbol = symbol.symbol.replace(/\.(hk|us)$/i, '');
               const isSelected = String(symbol.id) === String(selectedSymbolId);
@@ -163,7 +212,10 @@ export default function App() {
                 <div
                   key={symbol.id}
                   className={`stock-item ${isSelected ? 'selected' : ''}`}
-                  onClick={() => setSelectedSymbolId(String(symbol.id))}
+                  onClick={() => {
+                    setSelectedSymbolId(String(symbol.id));
+                    setSelectedSectorId("");
+                  }}
                 >
                   <div className="stock-symbol">{displaySymbol}</div>
                   <div className="stock-market">{symbol.market}</div>
@@ -212,14 +264,52 @@ export default function App() {
         </section>
       )}
 
-      {!selectedSymbolId && (
+      {!hasSelection && (
         <section className="card">
           <div style={{ textAlign: 'center', padding: '40px 20px' }}>
             <h2 style={{ color: '#64748b', fontWeight: 'normal' }}>Welcome to Stock Analysis Dashboard</h2>
             <p style={{ color: '#94a3b8', marginTop: '12px' }}>
-              Please select a stock from the left panel to view detailed analysis, predictions, and news.
+              Please select a stock or sector from the left panel to view detailed analysis.
             </p>
           </div>
+        </section>
+      )}
+
+      {selectedSectorId && (
+        <section className="card">
+          <h2>Sector Predictions</h2>
+          {currentSector && (
+            <p className="muted">{currentSector.name} {currentSector.category ? `(${currentSector.category})` : ""}</p>
+          )}
+          {sectorPredictions.items.length === 0 ? (
+            <p className="muted">No predictions available for this sector.</p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ref Date</th>
+                    <th>Trend</th>
+                    <th>Range</th>
+                    <th>Prediction</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sectorPredictions.items.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.ref_date || '-'}</td>
+                      <td>{item.trend_label || '-'}</td>
+                      <td>{item.predicted_range || '-'}</td>
+                      <td className="prediction-text">{item.prediction_text || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="pagination">
+                Showing {sectorPredictions.items.length} of {sectorPredictions.total} predictions
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -521,5 +611,4 @@ export default function App() {
       </div>
     </div>
   );
-}
 }

@@ -23,6 +23,14 @@ function queryOne(sql, params = {}) {
   return stmt.get(params);
 }
 
+function safeCount(tableName) {
+  try {
+    return queryOne(`SELECT COUNT(*) AS cnt FROM ${tableName}`)?.cnt || 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
 function paginate({ page = 1, pageSize = 20 }) {
   const p = Math.max(1, Number(page));
   const size = Math.min(200, Math.max(1, Number(pageSize)));
@@ -50,11 +58,14 @@ function parseDailyRanges(text) {
 
 app.get("/api/overview", (req, res) => {
   const counts = {
-    runs: queryOne("SELECT COUNT(*) AS cnt FROM runs")?.cnt || 0,
-    symbols: queryOne("SELECT COUNT(*) AS cnt FROM symbols")?.cnt || 0,
-    news: queryOne("SELECT COUNT(*) AS cnt FROM news")?.cnt || 0,
-    predictions: queryOne("SELECT COUNT(*) AS cnt FROM predictions")?.cnt || 0,
-    price_daily: queryOne("SELECT COUNT(*) AS cnt FROM price_daily")?.cnt || 0
+    runs: safeCount("runs"),
+    symbols: safeCount("symbols"),
+    news: safeCount("news"),
+    predictions: safeCount("predictions"),
+    price_daily: safeCount("price_daily"),
+    sectors: safeCount("sectors"),
+    sector_news: safeCount("sector_news"),
+    sector_predictions: safeCount("sector_predictions")
   };
   res.json(counts);
 });
@@ -79,6 +90,48 @@ app.get("/api/symbols", (req, res) => {
     const items = queryAll("SELECT id, symbol, market, NULL as name FROM symbols ORDER BY symbol ASC");
     res.json(items);
   }
+});
+
+app.get("/api/sectors", (req, res) => {
+  try {
+    const items = queryAll(
+      "SELECT id, name, code, category, source, updated_at FROM sectors ORDER BY name ASC"
+    );
+    res.json(items);
+  } catch (err) {
+    res.json([]);
+  }
+});
+
+app.get("/api/sectors/:id/predictions", (req, res) => {
+  const { limit, offset, page, pageSize } = paginate(req.query);
+  const sectorId = Number(req.params.id);
+  if (!sectorId) {
+    return res.status(400).json({ error: "sector id is required" });
+  }
+  const runId = req.query.runId ? Number(req.query.runId) : null;
+
+  const where = ["p.sector_id = @sectorId"];
+  const params = { sectorId, limit, offset };
+  if (runId) {
+    where.push("p.run_id = @runId");
+    params.runId = runId;
+  }
+  const whereClause = `WHERE ${where.join(" AND ")}`;
+  const rows = queryAll(
+    `SELECT p.*, s.name AS sector_name, s.category, s.code
+     FROM sector_predictions p
+     JOIN sectors s ON s.id = p.sector_id
+     ${whereClause}
+     ORDER BY p.ref_date DESC
+     LIMIT @limit OFFSET @offset`,
+    params
+  );
+  const totalRow = queryOne(
+    `SELECT COUNT(*) AS cnt FROM sector_predictions p ${whereClause}`,
+    params
+  );
+  res.json({ items: rows, total: totalRow?.cnt || 0, page, pageSize });
 });
 
 app.get("/api/news", (req, res) => {
