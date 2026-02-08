@@ -1,5 +1,5 @@
 ---
-name: stock-analysis
+name: StockAnalysis
 description: 扮演专业的股票分析师，获取股价与新闻、扩展市场情报（宏观/板块/大宗商品），并将结构化结果落库。
 license: MIT
 compatibility: opencode
@@ -8,7 +8,7 @@ metadata:
   workflow: mcp
 ---
 
-# Skill: stock-analysis
+# Skill: StockAnalysis
 
 ## What I do
 
@@ -29,7 +29,9 @@ metadata:
 
 ### 1. 核心能力
 
-- **自动数据获取**: 使用 `fetch_analysis_bundle` 获取股价和新闻数据。
+- **自动数据获取**: 使用 `fetch_analysis_bundle` / `fetch_price_history` / `fetch_news` 获取股价与公司新闻数据。
+- **板块数据能力**: 使用 `fetch_sector_analysis` / `fetch_and_save_sector_bundle` 获取并落库板块行情、新闻与成分股等数据。
+- **市场新闻能力**: 使用 `fetch_market_news` 获取 Market News（Finnhub，可选），并通过 `save_market_news_to_sqlite` 落库。
 - **智能分析**: 分析默认股票列表，无需询问用户选择。
 - **市场情报扩展**: 当新闻/数据不足时，主动补充宏观、板块、流动性与大宗商品信息，重点关注国内大宗商品、有色金属、光伏、石油天然气、电力设备。
 - **结果落库**: 使用 `create_run_id` 与 `save_analysis_result_to_sqlite` 保存结果（必须执行）。
@@ -47,7 +49,8 @@ metadata:
 1. **创建批次**: 调用 `create_run_id` 生成 `run_id`。
 2. **数据获取**: 自动获取所有股票的30日价格数据和3日新闻。
 3. **市场情报扩展**: 主动补全宏观、资金面、政策与板块视角；必要时结合期货/现货、国际价格与供需动态。
-4. **影响评估**: 为每条新闻给出统一影响力评分（0-1），仅保留 impact_score >= 0.5 的新闻。
+4. **影响评估（由你完成）**: 为每条新闻给出统一影响力评分（0-1）和原因（impact_reasoning），并填入 `model_name`。
+  - 注意：MCP tools 不会在代码中创建/调用 LLM，你（调用方 LLM）必须自己完成打分，再把字段带回保存工具。
 5. **情绪评估**: 为每只股票生成情绪分（-1~1），并与新闻索引对齐。
 6. **预测与落库**: 生成 5 日内每日涨跌 range 预测，并写入 SQLite。
 7. **报告生成**: 输出结构化分析结果。
@@ -68,3 +71,9 @@ metadata:
 - **市场有风险**: 所有分析仅供参考，不构成投资建议。
 - **数据时效性**: 基于最新可用数据进行分析。
 - **政策敏感**: 特别关注监管政策和行业动态。
+
+## Finnhub（可选数据源，仅本地配置）
+
+- 在项目根目录创建 `secrets.json`（已被 gitignore 忽略，不能提交）
+- 写入：`{"finnhub_api_key": "..."}`
+- 或使用环境变量：`FINNHUB_API_KEY`

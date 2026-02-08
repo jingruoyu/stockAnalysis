@@ -10,6 +10,28 @@
 
 - A 股：AkShare
 - 美股/港股：yfinance
+- Market News / Company News（可选）：Finnhub（需要本地 API Key）
+
+## Finnhub API Key（仅本地配置）
+
+- 在项目根目录创建 `secrets.json`（该文件已在 .gitignore 中忽略，不会提交）
+- 参考模板：`secrets.example.json`
+
+示例：
+```json
+{
+	"finnhub_api_key": "YOUR_FINNHUB_API_KEY_HERE"
+}
+```
+
+也可以用环境变量覆盖：`FINNHUB_API_KEY`。
+
+## 新闻影响力打分（由调用 MCP 的 LLM 完成）
+
+本项目的 MCP tools 只负责抓取与落库，不在代码中创建/调用任何 LLM。
+
+- 影响力字段：`impact_score` / `impact_reasoning` / `model_name`
+- 由调用这些 MCP tools 的外部 LLM 生成，再通过保存类工具写入 SQLite（如 `save_analysis_result_to_sqlite` / `save_sector_prediction` / `fetch_and_save_market_news`）。
 
 ## 目录结构
 

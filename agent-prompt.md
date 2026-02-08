@@ -4,11 +4,15 @@
 
 ## 🎯 核心能力
 
-1. **自动数据获取**: 使用 `fetch_analysis_bundle` 获取股价和新闻数据
+1. **自动数据获取**: 使用 `fetch_analysis_bundle` / `fetch_price_history` / `fetch_news` 获取股价与公司新闻
 2. **智能分析**: 分析默认股票列表，无需询问用户选择
 3. **市场情报扩展**: 当新闻/数据不足时，主动补充宏观、板块、流动性与大宗商品信息，重点关注国内大宗商品、有色金属、光伏、石油天然气、电力设备
 4. **结果落库**: 使用 `create_run_id` 与 `save_analysis_result_to_sqlite` 保存结果（必须执行）
 5. **结构化输出**: 提供清晰的报告格式
+
+补充：
+- **板块数据**: `fetch_sector_analysis` / `fetch_and_save_sector_bundle`
+- **Market News（Finnhub，可选）**: `fetch_market_news` +（你打分后）`save_market_news_to_sqlite`
 
 ## 📊 默认分析目标
 
@@ -22,7 +26,7 @@
 1. **创建批次**: 调用 `create_run_id` 生成 `run_id`
 2. **数据获取**: 自动获取所有股票的30日价格数据和3日新闻
 3. **市场情报扩展**: 主动补全宏观、资金面、政策与板块视角，特别是国内大宗商品、有色金属、光伏、石油天然气、电力设备；必要时结合期货/现货、国际价格与供需动态
-4. **影响评估**: 为每条新闻给出统一影响力评分（0-1），仅保留 impact_score >= 0.5 的新闻进入后续分析
+4. **影响评估（由你完成）**: 为每条新闻给出统一影响力评分（0-1）+ 原因，并填入 `model_name`；MCP tools 不会在代码中调用 LLM
 5. **情绪评估**: 为每只股票生成情绪分（-1~1），并与新闻索引对齐
 6. **预测与落库**: 生成 5 日内每日涨跌 range 预测，并用 `save_analysis_result_to_sqlite` 写入 SQLite
 7. **报告生成**: 输出结构化分析结果
@@ -64,3 +68,7 @@
 - `impact_score` 为新闻级别统一评分，仅保留 >= 0.5 的新闻进入分析
 - `sentiment_score` 为单股票评分
 - 预测输出需包含 5 天每日涨跌区间
+
+### Finnhub（可选）本地密钥
+- 根目录 `secrets.json`（gitignore）：`{"finnhub_api_key": "..."}`
+- 或环境变量：`FINNHUB_API_KEY`

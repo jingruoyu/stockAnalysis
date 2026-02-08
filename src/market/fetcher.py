@@ -7,6 +7,7 @@ import logging
 
 from src.utils.retry import retry_with_backoff
 from src.database.core import open_db, init_db, upsert_symbol, get_symbol_id, get_latest_price_date, get_price_history_df, insert_price_daily
+from src.market.finnhub_client import fetch_company_news as finnhub_company_news, is_enabled as finnhub_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +193,21 @@ def get_symbol_news(symbol: str, market: str = "US", target_date: Optional[str] 
 
     else:
         try:
+            # 1) Finnhub company news supports historical ranges; use it when available.
+            if finnhub_enabled():
+                fin_items = finnhub_company_news(symbol=symbol, start_date=start_dt, end_date=end_dt)
+                for it in fin_items:
+                    pub_time_str = it.get("publish_time", "")
+                    if is_in_range(pub_time_str):
+                        news_list.append({
+                            "title": it.get("title", ""),
+                            "summary": it.get("summary", ""),
+                            "publish_time": pub_time_str,
+                            "url": it.get("url", ""),
+                            "source": "finnhub",
+                        })
+
+            # 2) yfinance as a secondary source (often only recent items)
             ticker = yf.Ticker(symbol)
             # yf.Ticker.news property access usually triggers network
             news = ticker.news or []
