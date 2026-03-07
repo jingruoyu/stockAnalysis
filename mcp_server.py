@@ -12,6 +12,10 @@ from src.tools import (
     get_sector_constituents,
     build_sector_analysis_payload,
     get_sector_rankings,
+    discover_market_symbols,
+    detect_sector_opportunities,
+    fetch_market_wide_analysis,
+    fetch_broad_market_news,
 )
 from src.database.core import save_analysis_result, save_sector_analysis_result, create_run, open_db, init_db
 from src.database.core import save_market_news_result
@@ -67,6 +71,88 @@ def fetch_analysis_bundle(symbol: Optional[str] = None, market: Optional[str] = 
     targets = _default_targets(symbol, market)
     # Use the new batch fetching capability
     return fetch_batch_analysis(targets, days=days, days_lookback=days_lookback)
+
+
+@mcp.tool()
+def discover_symbols_for_scan(
+    include_a_share: bool = True,
+    include_us: bool = True,
+    include_hk: bool = True,
+    max_symbols_per_market: int = 80,
+) -> Dict[str, Any]:
+    """Discover active symbols from broad markets, not limited by config.json."""
+    return discover_market_symbols(
+        include_a_share=include_a_share,
+        include_us=include_us,
+        include_hk=include_hk,
+        max_symbols_per_market=max_symbols_per_market,
+    )
+
+
+@mcp.tool()
+def scan_sector_opportunities(
+    categories: Optional[List[str]] = None,
+    top_n: int = 20,
+    history_days: int = 60,
+    volatility_days: int = 20,
+    bullish_threshold: float = 2.0,
+    volatility_threshold: float = 3.2,
+) -> Dict[str, Any]:
+    """Scan for potential bullish or high-volatility sectors across industry/concept boards."""
+    return detect_sector_opportunities(
+        categories=categories,
+        top_n=top_n,
+        history_days=history_days,
+        volatility_days=volatility_days,
+        bullish_threshold=bullish_threshold,
+        volatility_threshold=volatility_threshold,
+    )
+
+
+@mcp.tool()
+def fetch_market_news_broad(
+    target_date: Optional[str] = None,
+    days_lookback: int = 3,
+    categories: Optional[List[str]] = None,
+    max_items_per_category: int = 40,
+) -> Dict[str, Any]:
+    """Fetch broad macro/market news from multiple categories (Finnhub)."""
+    return fetch_broad_market_news(
+        target_date=target_date,
+        days_lookback=days_lookback,
+        categories=categories,
+        max_items_per_category=max_items_per_category,
+    )
+
+
+@mcp.tool()
+def fetch_market_wide_bundle(
+    include_a_share: bool = True,
+    include_us: bool = True,
+    include_hk: bool = True,
+    max_symbols_per_market: int = 80,
+    days: int = 60,
+    news_days_lookback: int = 5,
+    max_workers: int = 6,
+    sector_top_n: int = 25,
+    include_sector_scan: bool = True,
+    include_market_news: bool = True,
+) -> Dict[str, Any]:
+    """One-call large bundle: dynamic symbol discovery + price/news + sector opportunities."""
+    base_targets = _default_targets(symbol=None, market=None)
+    return fetch_market_wide_analysis(
+        manual_targets=base_targets,
+        include_a_share=include_a_share,
+        include_us=include_us,
+        include_hk=include_hk,
+        max_symbols_per_market=max_symbols_per_market,
+        days=days,
+        news_days_lookback=news_days_lookback,
+        max_workers=max_workers,
+        sector_top_n=sector_top_n,
+        include_sector_scan=include_sector_scan,
+        include_market_news=include_market_news,
+    )
 
 
 @mcp.tool()

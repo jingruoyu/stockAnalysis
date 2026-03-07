@@ -170,3 +170,28 @@ python main.py --date 2026-02-04 --fulltext
 - **市场概览**: 自动生成市场活跃度排名
 - **批处理支持**: Windows用户友好界面
 - **编码优化**: 解决Windows控制台Unicode显示问题
+
+## 新增 MCP 工具（扩展市场范围）
+
+以下工具用于突破固定 `config.json` 股票/板块列表，自动发现更多机会：
+
+- `discover_symbols_for_scan`
+	- 功能：从 A 股、美股、港股实时行情中发现活跃标的（按成交活跃度和波动综合排序）
+	- 关键参数：`max_symbols_per_market`（建议 30-120）
+
+- `fetch_market_wide_bundle`
+	- 功能：一键获取大范围分析包（动态股票池 + 历史价格 + 个股新闻 + 板块机会 + 市场新闻）
+	- 关键参数：
+		- `max_symbols_per_market`：每个市场抓取数量上限
+		- `days`：价格历史天数
+		- `news_days_lookback`：新闻回溯天数
+		- `sector_top_n`：板块扫描深度
+		- `include_sector_scan` / `include_market_news`：弱网环境可临时关闭，先拿到股票主数据
+
+- `scan_sector_opportunities`
+	- 功能：自动筛选潜在看涨和高波动板块（行业/概念）
+	- 输出：`bullish`、`volatile` 两类候选列表和评分
+
+- `fetch_market_news_broad`
+	- 功能：跨类别抓取宏观/市场新闻（`general`/`forex`/`crypto`/`merger`）
+	- 说明：依赖 Finnhub API Key（`secrets.json` 或环境变量）

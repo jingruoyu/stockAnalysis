@@ -1,17 +1,83 @@
 from datetime import datetime, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import difflib
 import re
+import math
+import logging
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 import akshare as ak
 
 from src.market.fetcher import get_price_history_cached, get_symbol_news
+from src.market.finnhub_client import fetch_market_news as finnhub_market_news, is_enabled as finnhub_enabled
 from src.market.indicators import calculate_technical_indicators
 from src.utils.retry import retry_with_backoff
 
+logger = logging.getLogger(__name__)
+
 _SECTOR_CATALOG_CACHE = {"ts": None, "items": []}
 _SECTOR_CATALOG_TTL_SECONDS = 3600
+
+
+def _safe_float(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace("%", "").replace(",", "").strip())
+    except Exception:
+        return None
+
+
+def _normalize_us_symbol(symbol: str) -> str:
+    raw = str(symbol or "").strip().upper()
+    if not raw:
+        return ""
+    # Eastmoney US quote code can be like "105.AAPL".
+    if "." in raw and raw.split(".", 1)[0].isdigit():
+        raw = raw.split(".", 1)[1]
+    return raw
+
+
+def _normalize_hk_symbol(symbol: str) -> str:
+    raw = str(symbol or "").strip().upper()
+    if not raw:
+        return ""
+    if raw.endswith(".HK"):
+        return raw
+    if "." in raw:
+        raw = raw.split(".", 1)[-1]
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if digits:
+        # yfinance supports 4-digit HK codes, e.g. 0700.HK
+        return f"{digits.zfill(4)}.HK"
+    return raw
+
+
+def _dedupe_targets(targets: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    seen = set()
+    out: List[Tuple[str, str]] = []
+    for symbol, market in targets:
+        key = (str(symbol).upper(), str(market).upper())
+        if not symbol or key in seen:
+            continue
+        seen.add(key)
+        out.append((symbol, market))
+    return out
+
+
+@retry_with_backoff(retries=3, backoff_in_seconds=2)
+def _fetch_a_spot_df() -> pd.DataFrame:
+    return ak.stock_zh_a_spot_em()
+
+
+@retry_with_backoff(retries=3, backoff_in_seconds=2)
+def _fetch_us_spot_df() -> pd.DataFrame:
+    return ak.stock_us_spot_em()
+
+
+@retry_with_backoff(retries=3, backoff_in_seconds=2)
+def _fetch_hk_spot_df() -> pd.DataFrame:
+    return ak.stock_hk_spot_em()
 
 # Re-exporting _df_to_records to maintain compatibility if needed, though simpler to redefine or import
 def _df_to_records(df: Optional[pd.DataFrame]) -> List[Dict[str, Any]]:
@@ -569,3 +635,334 @@ def fetch_batch_analysis(
                 })
                 
     return results
+
+
+def discover_market_symbols(
+    include_a_share: bool = True,
+    include_us: bool = True,
+    include_hk: bool = True,
+    max_symbols_per_market: int = 80,
+) -> Dict[str, Any]:
+    """Discover high-activity symbols across markets.
+
+    The output is intended to expand beyond config.json static lists.
+    """
+    limit = max(1, int(max_symbols_per_market))
+    discovered: List[Tuple[str, str]] = []
+    by_market: Dict[str, List[Dict[str, Any]]] = {"A": [], "US/HK": []}
+
+    if include_a_share:
+        try:
+            df = _fetch_a_spot_df()
+            code_col = _first_existing_column(df, ["代码", "symbol", "Symbol"]) or df.columns[0]
+            name_col = _first_existing_column(df, ["名称", "name", "Name"])
+            turn_col = _first_existing_column(df, ["成交额", "amount", "turnover"])
+            pct_col = _first_existing_column(df, ["涨跌幅", "pct", "change_pct"])
+            amp_col = _first_existing_column(df, ["振幅", "amplitude"])
+
+            tmp = df.copy()
+            tmp["__symbol"] = tmp[code_col].astype(str).str.strip()
+            tmp["__name"] = tmp[name_col].astype(str).str.strip() if name_col else ""
+            tmp["__turn"] = pd.to_numeric(tmp[turn_col], errors="coerce") if turn_col else 0
+            tmp["__pct"] = pd.to_numeric(tmp[pct_col].astype(str).str.replace("%", ""), errors="coerce") if pct_col else 0
+            tmp["__amp"] = pd.to_numeric(tmp[amp_col].astype(str).str.replace("%", ""), errors="coerce") if amp_col else 0
+
+            # Prefer liquid and moving names, and avoid ST risk labels.
+            tmp = tmp[~tmp["__name"].str.contains("ST", case=False, na=False)]
+            tmp["__score"] = tmp["__turn"].fillna(0) / 1e8 + tmp["__pct"].abs().fillna(0) + tmp["__amp"].fillna(0) * 0.6
+            tmp = tmp.sort_values(["__score", "__turn"], ascending=False).head(limit)
+
+            for _, row in tmp.iterrows():
+                symbol = str(row.get("__symbol", "")).strip()
+                if not symbol:
+                    continue
+                discovered.append((symbol, "A"))
+                by_market["A"].append(
+                    {
+                        "symbol": symbol,
+                        "market": "A",
+                        "name": str(row.get("__name", "")).strip(),
+                        "change_pct": _safe_float(row.get("__pct")),
+                        "turnover": _safe_float(row.get("__turn")),
+                    }
+                )
+        except Exception as exc:
+            logger.warning("Failed to discover A-share symbols: %s", exc)
+
+    if include_us:
+        try:
+            df = _fetch_us_spot_df()
+            code_col = _first_existing_column(df, ["代码", "symbol", "Symbol"]) or df.columns[0]
+            name_col = _first_existing_column(df, ["名称", "name", "Name"])
+            vol_col = _first_existing_column(df, ["成交量", "volume", "Volume"])
+            pct_col = _first_existing_column(df, ["涨跌幅", "pct", "change_pct"])
+
+            tmp = df.copy()
+            tmp["__symbol"] = tmp[code_col].astype(str).apply(_normalize_us_symbol)
+            tmp["__name"] = tmp[name_col].astype(str).str.strip() if name_col else ""
+            tmp["__vol"] = pd.to_numeric(tmp[vol_col], errors="coerce") if vol_col else 0
+            tmp["__pct"] = pd.to_numeric(tmp[pct_col].astype(str).str.replace("%", ""), errors="coerce") if pct_col else 0
+            tmp["__score"] = tmp["__vol"].fillna(0) / 1e6 + tmp["__pct"].abs().fillna(0)
+            tmp = tmp.sort_values(["__score", "__vol"], ascending=False).head(limit)
+
+            for _, row in tmp.iterrows():
+                symbol = str(row.get("__symbol", "")).strip()
+                if not symbol:
+                    continue
+                discovered.append((symbol, "US/HK"))
+                by_market["US/HK"].append(
+                    {
+                        "symbol": symbol,
+                        "market": "US/HK",
+                        "name": str(row.get("__name", "")).strip(),
+                        "change_pct": _safe_float(row.get("__pct")),
+                        "volume": _safe_float(row.get("__vol")),
+                    }
+                )
+        except Exception as exc:
+            logger.warning("Failed to discover US symbols: %s", exc)
+
+    if include_hk:
+        try:
+            df = _fetch_hk_spot_df()
+            code_col = _first_existing_column(df, ["代码", "symbol", "Symbol"]) or df.columns[0]
+            name_col = _first_existing_column(df, ["名称", "name", "Name"])
+            vol_col = _first_existing_column(df, ["成交量", "volume", "Volume"])
+            pct_col = _first_existing_column(df, ["涨跌幅", "pct", "change_pct"])
+
+            tmp = df.copy()
+            tmp["__symbol"] = tmp[code_col].astype(str).apply(_normalize_hk_symbol)
+            tmp["__name"] = tmp[name_col].astype(str).str.strip() if name_col else ""
+            tmp["__vol"] = pd.to_numeric(tmp[vol_col], errors="coerce") if vol_col else 0
+            tmp["__pct"] = pd.to_numeric(tmp[pct_col].astype(str).str.replace("%", ""), errors="coerce") if pct_col else 0
+            tmp["__score"] = tmp["__vol"].fillna(0) / 1e6 + tmp["__pct"].abs().fillna(0)
+            tmp = tmp.sort_values(["__score", "__vol"], ascending=False).head(limit)
+
+            for _, row in tmp.iterrows():
+                symbol = str(row.get("__symbol", "")).strip()
+                if not symbol:
+                    continue
+                discovered.append((symbol, "US/HK"))
+                by_market["US/HK"].append(
+                    {
+                        "symbol": symbol,
+                        "market": "US/HK",
+                        "name": str(row.get("__name", "")).strip(),
+                        "change_pct": _safe_float(row.get("__pct")),
+                        "volume": _safe_float(row.get("__vol")),
+                    }
+                )
+        except Exception as exc:
+            logger.warning("Failed to discover HK symbols: %s", exc)
+
+    deduped = _dedupe_targets(discovered)
+    return {
+        "targets": deduped,
+        "by_market": by_market,
+        "total": len(deduped),
+    }
+
+
+def fetch_broad_market_news(
+    target_date: Optional[str] = None,
+    days_lookback: int = 3,
+    categories: Optional[List[str]] = None,
+    max_items_per_category: int = 40,
+) -> Dict[str, Any]:
+    """Fetch broad market news across categories when Finnhub is enabled."""
+    cats = categories or ["general", "forex", "crypto", "merger"]
+    end_dt = datetime.now()
+    if target_date:
+        try:
+            end_dt = datetime.strptime(target_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+        except Exception:
+            pass
+    start_dt = (end_dt - timedelta(days=max(1, int(days_lookback)))).replace(hour=0, minute=0, second=0)
+
+    def _in_range(ts: str) -> bool:
+        if not ts:
+            return False
+        try:
+            clean = ts.strip()
+            if len(clean) >= 19:
+                dt = datetime.strptime(clean[:19], "%Y-%m-%d %H:%M:%S")
+            else:
+                dt = datetime.strptime(clean[:10], "%Y-%m-%d")
+            return start_dt <= dt <= end_dt
+        except Exception:
+            return False
+
+    by_category: Dict[str, List[Dict[str, Any]]] = {}
+    merged: List[Dict[str, Any]] = []
+
+    if not finnhub_enabled():
+        return {"enabled": False, "news": [], "by_category": {}, "total": 0}
+
+    cap = max(1, int(max_items_per_category))
+    for cat in cats:
+        try:
+            raw = finnhub_market_news(category=cat) or []
+            filtered = [x for x in raw if _in_range(x.get("publish_time", ""))][:cap]
+            by_category[cat] = filtered
+            merged.extend(filtered)
+        except Exception as exc:
+            logger.warning("Failed to fetch market news category=%s: %s", cat, exc)
+            by_category[cat] = []
+
+    dedup = []
+    seen = set()
+    for item in merged:
+        key = (item.get("title", "").strip(), item.get("publish_time", "").strip())
+        if key in seen or not key[0]:
+            continue
+        seen.add(key)
+        dedup.append(item)
+
+    dedup.sort(key=lambda x: x.get("publish_time", ""), reverse=True)
+    return {"enabled": True, "news": dedup, "by_category": by_category, "total": len(dedup)}
+
+
+def detect_sector_opportunities(
+    categories: Optional[List[str]] = None,
+    top_n: int = 20,
+    history_days: int = 60,
+    volatility_days: int = 20,
+    bullish_threshold: float = 2.0,
+    volatility_threshold: float = 3.2,
+) -> Dict[str, Any]:
+    """Scan sectors and return potentially bullish or high-volatility opportunities."""
+    cats = categories or ["industry", "concept"]
+    candidates: Dict[str, Dict[str, Any]] = {}
+
+    for cat in cats:
+        rank = get_sector_rankings(category=cat, top_n=top_n)
+        pool = (rank.get("gainers") or []) + (rank.get("losers") or [])
+        for item in pool:
+            name = item.get("name")
+            if not name:
+                continue
+            key = f"{cat}:{name}"
+            candidates[key] = {
+                "name": name,
+                "code": item.get("code"),
+                "category": cat,
+                "daily_change_pct": _safe_float(item.get("change_pct")),
+            }
+
+    records: List[Dict[str, Any]] = []
+    for _, meta in candidates.items():
+        history = get_sector_history(
+            sector_name=meta["name"],
+            category=meta.get("category"),
+            days=max(history_days, volatility_days + 5),
+        )
+        rows = history.get("records") or []
+        if not rows:
+            continue
+
+        closes = pd.Series([_safe_float(x.get("Close")) for x in rows]).dropna()
+        vol_20d = None
+        if len(closes) >= max(5, int(volatility_days)):
+            ret = closes.pct_change().dropna().tail(int(volatility_days))
+            if not ret.empty:
+                vol_20d = float(ret.std() * math.sqrt(max(1, int(volatility_days))) * 100)
+
+        info = get_sector_info(meta["name"], category=meta.get("category"))
+        chg_5d = _safe_float(info.get("change_5d"))
+        chg_1d = _safe_float(meta.get("daily_change_pct"))
+        bullish_score = (0.6 * (chg_1d or 0.0)) + (0.4 * (chg_5d or 0.0))
+        volatility_score = (vol_20d or 0.0) + 0.35 * abs(chg_1d or 0.0)
+
+        tag = []
+        if bullish_score >= bullish_threshold:
+            tag.append("bullish")
+        if volatility_score >= volatility_threshold:
+            tag.append("volatile")
+        if not tag:
+            continue
+
+        records.append(
+            {
+                "sector": info.get("sector") or {"name": meta.get("name"), "category": meta.get("category")},
+                "daily_change_pct": chg_1d,
+                "change_5d": chg_5d,
+                "volatility_pct": vol_20d,
+                "bullish_score": bullish_score,
+                "volatility_score": volatility_score,
+                "signals": tag,
+            }
+        )
+
+    bullish = sorted(
+        [x for x in records if "bullish" in (x.get("signals") or [])],
+        key=lambda x: x.get("bullish_score") or 0,
+        reverse=True,
+    )
+    volatile = sorted(
+        [x for x in records if "volatile" in (x.get("signals") or [])],
+        key=lambda x: x.get("volatility_score") or 0,
+        reverse=True,
+    )
+
+    return {
+        "scan_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bullish": bullish,
+        "volatile": volatile,
+        "all_candidates": records,
+        "count": len(records),
+    }
+
+
+def fetch_market_wide_analysis(
+    manual_targets: Optional[List[Tuple[str, str]]] = None,
+    include_a_share: bool = True,
+    include_us: bool = True,
+    include_hk: bool = True,
+    max_symbols_per_market: int = 80,
+    days: int = 60,
+    news_days_lookback: int = 5,
+    max_workers: int = 6,
+    sector_top_n: int = 25,
+    include_sector_scan: bool = True,
+    include_market_news: bool = True,
+) -> Dict[str, Any]:
+    """Build a large analysis package: dynamic symbols + news + sector opportunities."""
+    base_targets = manual_targets or []
+    discovery = discover_market_symbols(
+        include_a_share=include_a_share,
+        include_us=include_us,
+        include_hk=include_hk,
+        max_symbols_per_market=max_symbols_per_market,
+    )
+
+    all_targets = _dedupe_targets((base_targets or []) + (discovery.get("targets") or []))
+    bundles = fetch_batch_analysis(
+        targets=all_targets,
+        days=days,
+        days_lookback=news_days_lookback,
+        max_workers=max_workers,
+        per_task_timeout=35,
+    )
+    sector_signals = detect_sector_opportunities(top_n=sector_top_n) if include_sector_scan else {
+        "scan_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bullish": [],
+        "volatile": [],
+        "all_candidates": [],
+        "count": 0,
+    }
+    broad_news = fetch_broad_market_news(days_lookback=news_days_lookback) if include_market_news else {
+        "enabled": False,
+        "news": [],
+        "by_category": {},
+        "total": 0,
+    }
+
+    return {
+        "ref_date": datetime.now().strftime("%Y-%m-%d"),
+        "targets": all_targets,
+        "symbol_count": len(all_targets),
+        "symbol_bundles": bundles,
+        "discovery": discovery,
+        "sector_opportunities": sector_signals,
+        "market_news": broad_news,
+    }
